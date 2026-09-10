@@ -4,6 +4,23 @@ All notable user-facing changes to Ohbee Editor are tracked here.
 
 This project follows small, practical releases. Version numbers are maintained in `Makefile`, `Support/Info.plist`, and `README.md`; run `make check-version` to confirm the three agree before tagging.
 
+## 1.1.10 - 2026-09-10
+
+A focused launch-reliability release covering every change since the 1.1.9 go-live commit.
+
+### Fixed
+
+- Fixed a launch crash caused by duplicate persisted Open Recent records. Existing affected data is
+  now deduplicated safely during startup, keeping the newest usable security-scoped bookmark.
+- Adding and removing recent files now compares standardized paths, preventing equivalent file URLs
+  from recreating duplicate records.
+
+### Release
+
+- Bumped app version to 1.1.10.
+- Bumped bundle build number to 15.
+- Added regression coverage for launching with duplicate recent-file records.
+
 ## 1.1.9 - 2026-08-25
 
 A correctness and data-safety release. No new features. Everything here came out of a full audit of

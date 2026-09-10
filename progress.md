@@ -2637,3 +2637,59 @@ Lessons learned:
 
 - Release notes are more useful when grouped by user consequence ("your text is safer") than by
   component, especially for a release that ships no features.
+
+## 2026-09-10 - Recent Files Launch Crash Fix
+
+Status: success
+
+Success log:
+
+- Diagnosed the 1.1.9 launch crash from its symbolicated report: `EditorStore.init` used
+  `Dictionary(uniqueKeysWithValues:)` for persisted recent-file bookmarks, which traps when two
+  records resolve to the same standardized path.
+- Recent files and bookmarks now load with deterministic first-record-wins deduplication, preserving
+  the newest usable bookmark without making malformed legacy preferences fatal.
+- Adding and removing recent files now compares standardized path keys, preventing equivalent URLs
+  from recreating duplicate persisted records.
+- Added a regression test that initializes `EditorStore` from duplicate persisted records and
+  verifies launch succeeds with one recent-file entry.
+
+Error or blocker log:
+
+- The installed 1.1.9 app still contains the crash; it must be replaced with a build containing this
+  fix. Clearing the app's Recent Files preferences is only a temporary recovery for that old build.
+
+Tests run:
+
+- `swift run OhbeeEditorSelfTests`: 108 tests pass.
+
+Lessons learned:
+
+- User defaults are durable input and need the same validation as session files. Collection
+  constructors that precondition on unique persisted keys are unsafe on an app-launch path.
+
+## 2026-09-10 - Release 1.1.10
+
+Status: success with signing and notarization left to the maintainer
+
+Success log:
+
+- Used commit `4c32bf2` (`release: 1.1.9`) as the previous go-live boundary. There are no later
+  commits before this release preparation; the complete delta is the Recent Files crash fix and its
+  regression coverage.
+- Bumped the marketing version to 1.1.10 and bundle build number to 15.
+- Added matching changelog and user-facing release notes.
+
+Error or blocker log:
+
+- Signing, notarization, Finder launch, and the remaining manual release checklist require the
+  maintainer's Developer ID/keychain credentials and interactive macOS verification.
+
+Tests run:
+
+- `swift run OhbeeEditorSelfTests`: 108 tests pass.
+- `make check-version`: Makefile, Info.plist, and README agree on 1.1.10.
+- `plutil -lint Support/Info.plist Support/Entitlements.plist`: both pass.
+- `make bundle`: production build succeeded and produced `Ohbee Editor.app` as version 1.1.10,
+  build 15. The bundle is ad-hoc/linker signed, not Developer ID signed or notarized.
+- Packaged `Ohbee Editor-1.1.10.zip` with `ditto` for release upload.

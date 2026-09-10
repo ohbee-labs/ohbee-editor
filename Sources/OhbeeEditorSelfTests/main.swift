@@ -2411,6 +2411,42 @@ func testEditingMissingDocumentClearsFlag() throws {
     try expect(store.documents.first?.isDirty == true, "Editing should mark the tab dirty so it follows the unsaved-changes flow.")
 }
 
+func testDuplicateRecentFileRecordsDoNotCrashLaunch() throws {
+    struct StoredRecentFileRecord: Codable {
+        let path: String
+        let bookmark: Data?
+    }
+
+    let recordsKey = "ohbee.recentFileRecords"
+    let legacyKey = "ohbee.recentFiles"
+    let defaults = UserDefaults.standard
+    let previousRecords = defaults.object(forKey: recordsKey)
+    let previousLegacyPaths = defaults.object(forKey: legacyKey)
+    defer {
+        if let previousRecords {
+            defaults.set(previousRecords, forKey: recordsKey)
+        } else {
+            defaults.removeObject(forKey: recordsKey)
+        }
+        if let previousLegacyPaths {
+            defaults.set(previousLegacyPaths, forKey: legacyKey)
+        } else {
+            defaults.removeObject(forKey: legacyKey)
+        }
+    }
+
+    let duplicatePath = "/tmp/ohbee-duplicate-recent.txt"
+    let records = [
+        StoredRecentFileRecord(path: duplicatePath, bookmark: Data([1, 2, 3])),
+        StoredRecentFileRecord(path: duplicatePath, bookmark: Data([4, 5, 6]))
+    ]
+    defaults.set(try JSONEncoder().encode(records), forKey: recordsKey)
+
+    let store = EditorStore(sessionStore: NoopSessionStore())
+    try expect(store.recentFiles.count == 1, "Duplicate persisted recent files should be collapsed during launch.")
+    try expect(store.recentFiles.first?.path == duplicatePath, "The newest recent-file entry should be preserved.")
+}
+
 let tests: [(String, () throws -> Void)] = [
     ("file size policy classification", testFileSizePolicyClassification),
     ("session text: clean file-backed omits text", testSessionTextForCleanFileBacked),
@@ -2426,6 +2462,7 @@ let tests: [(String, () throws -> Void)] = [
     ("dirty file-backed not flagged when file missing", testDirtyFileBackedNotFlaggedWhenFileMissing),
     ("discard missing document", testDiscardMissingDocument),
     ("editing missing document clears flag", testEditingMissingDocumentClearsFlag),
+    ("duplicate recent file records do not crash launch", testDuplicateRecentFileRecordsDoNotCrashLaunch),
     ("save and load session", testSaveAndLoadSession),
     ("missing session returns nil", testMissingSessionReturnsNil),
     ("legacy session migration", testLegacySessionMigration),

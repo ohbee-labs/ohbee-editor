@@ -85,12 +85,22 @@ public final class EditorStore: ObservableObject {
         let records = Self.loadRecentFileRecords()
         let legacyPaths = UserDefaults.standard.stringArray(forKey: Self.recentFilesKey) ?? []
         let paths = records.isEmpty ? legacyPaths : records.map(\.path)
-        self.recentFiles = paths.compactMap { URL(fileURLWithPath: $0) }
-        self.recentFileBookmarks = Dictionary(
-            uniqueKeysWithValues: records.compactMap { record in
-                record.bookmark.map { (Self.urlKey(URL(fileURLWithPath: record.path)), $0) }
+        var seenRecentFileKeys = Set<String>()
+        self.recentFiles = paths.compactMap { path in
+            let url = URL(fileURLWithPath: path)
+            return seenRecentFileKeys.insert(Self.urlKey(url)).inserted ? url : nil
+        }
+        var bookmarks: [String: Data] = [:]
+        for record in records {
+            let key = Self.urlKey(URL(fileURLWithPath: record.path))
+            // Keep the first usable bookmark because records are stored newest first. Building
+            // this with Dictionary(uniqueKeysWithValues:) traps when older app data contains
+            // duplicate paths, preventing the app from launching at all.
+            if bookmarks[key] == nil, let bookmark = record.bookmark {
+                bookmarks[key] = bookmark
             }
-        )
+        }
+        self.recentFileBookmarks = bookmarks
 
         let restoreOutcome = Self.restoreSession(using: sessionStore)
         let restoredSession = restoreOutcome.session
@@ -642,21 +652,23 @@ public final class EditorStore: ObservableObject {
     }
 
     private func removeRecentFile(_ url: URL) {
-        let updated = recentFiles.filter { $0 != url }
+        let key = Self.urlKey(url)
+        let updated = recentFiles.filter { Self.urlKey($0) != key }
         recentFiles = updated
-        recentFileBookmarks.removeValue(forKey: Self.urlKey(url))
+        recentFileBookmarks.removeValue(forKey: key)
         persistRecentFiles()
     }
 
     private func addRecentFile(_ url: URL) {
-        var updated = recentFiles.filter { $0 != url }
+        let key = Self.urlKey(url)
+        var updated = recentFiles.filter { Self.urlKey($0) != key }
         updated.insert(url, at: 0)
         if updated.count > Self.maxRecentFiles {
             updated = Array(updated.prefix(Self.maxRecentFiles))
         }
         recentFiles = updated
         if let bookmark = makeSecurityScopedBookmark(for: url) {
-            recentFileBookmarks[Self.urlKey(url)] = bookmark
+            recentFileBookmarks[key] = bookmark
         }
         persistRecentFiles()
     }
