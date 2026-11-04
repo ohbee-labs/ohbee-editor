@@ -20,7 +20,6 @@ struct ContentView: View {
     @State private var lineFilterRequest: LineFilterRequest?
     @State private var commandPaletteActions: [CommandPaletteAction] = []
     @State private var statusBarWidth: CGFloat = 0
-    @FocusState private var searchFieldFocused: Bool
 
     // Status bar responsive breakpoints (measured width of the status bar).
     // Below each threshold, the matching group of controls is hidden because
@@ -61,14 +60,6 @@ struct ContentView: View {
         .onAppear {
             activateAppWindow()
             rebuildCommandPaletteActions()
-        }
-        .onChange(of: isSearchVisible) { visible in
-            if visible {
-                focusSearchField()
-            }
-        }
-        .onChange(of: searchFocusRequest) { _ in
-            focusSearchField()
         }
         .onChange(of: isSafeShareReviewVisible) { visible in
             if visible {
@@ -238,18 +229,19 @@ struct ContentView: View {
 
     private var searchBar: some View {
         HStack(spacing: 8) {
-            TextField("Find", text: Binding(
+            SearchTextField(text: Binding(
                 get: { store.searchOptions.query },
                 set: { query in
                     store.updateSearchQuery(query)
                 }
-            ))
-            .textFieldStyle(.roundedBorder)
+            ), focusRequest: searchFocusRequest, onNext: {
+                store.selectNextMatch()
+                selectCurrentSearchMatch()
+            }, onPrevious: {
+                store.selectPreviousMatch()
+                selectCurrentSearchMatch()
+            })
             .frame(width: 180)
-            .focused($searchFieldFocused)
-            .onAppear {
-                focusSearchField()
-            }
 
             Text(store.searchSummary.displayText)
                 .font(.caption)
@@ -340,13 +332,6 @@ struct ContentView: View {
         .background(.bar)
         .onChange(of: store.searchSelectionRequest) { _ in
             selectCurrentSearchMatch()
-        }
-    }
-
-    private func focusSearchField() {
-        DispatchQueue.main.async {
-            guard isSearchVisible else { return }
-            searchFieldFocused = true
         }
     }
 

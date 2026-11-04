@@ -2693,3 +2693,30 @@ Tests run:
 - `make bundle`: production build succeeded and produced `Ohbee Editor.app` as version 1.1.10,
   build 15. The bundle is ad-hoc/linker signed, not Developer ID signed or notarized.
 - Packaged `Ohbee Editor-1.1.10.zip` with `ditto` for release upload.
+
+## 2026-11-04 - Search Keyboard and Refocus UX
+
+Status: success
+
+Success log:
+
+- Replaced the Find field's implicit SwiftUI focus behavior with a small AppKit-backed field so
+  repeated Command-F requests preserve the existing query and place a zero-length caret at its end.
+- Added Enter for the next current-tab match and Shift-Enter for the previous match, reusing the
+  store's cached search ranges and the existing editor selection path.
+- Kept search local, current-tab-only, and live while typing.
+
+Error or blocker log:
+
+- Full app compilation remains blocked by the installed Command Line Tools missing the
+  `SwiftUIMacros` plugin. Core self-tests can still run with the current toolchain.
+
+Tests run:
+
+- `swift run OhbeeEditorSelfTests`: all 108 self-tests pass.
+- `git diff --check`: clean.
+
+Useful lessons for future work:
+
+- Search focus and text selection are separate user intents. A focus request should not rely on
+  the platform field editor's default selection behavior when preserving the query matters.
