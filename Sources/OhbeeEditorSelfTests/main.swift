@@ -87,44 +87,6 @@ func testMissingSessionReturnsNil() throws {
     try expect(loadedSession == nil, "Missing session should return nil.")
 }
 
-func testLegacySessionMigration() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    let legacy = root.appendingPathComponent("legacy", isDirectory: true)
-    let current = root.appendingPathComponent("current", isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    try FileManager.default.createDirectory(
-        at: legacy.appendingPathComponent("Session Text", isDirectory: true),
-        withIntermediateDirectories: true
-    )
-    try "session".write(to: legacy.appendingPathComponent("session.json"), atomically: true, encoding: .utf8)
-    try "scratch".write(
-        to: legacy.appendingPathComponent("Session Text/note.txt"),
-        atomically: true,
-        encoding: .utf8
-    )
-
-    let didMigrate = try LocalSessionStore.migrateLegacyStoreIfNeeded(from: legacy, to: current)
-    let migratedSession = try String(contentsOf: current.appendingPathComponent("session.json"), encoding: .utf8)
-    let migratedSidecar = try String(contentsOf: current.appendingPathComponent("Session Text/note.txt"), encoding: .utf8)
-    let didMigrateAgain = try LocalSessionStore.migrateLegacyStoreIfNeeded(from: legacy, to: current)
-    try expect(
-        didMigrate,
-        "A legacy session should migrate when the container has no session."
-    )
-    try expect(
-        migratedSession == "session",
-        "Migration should copy the session manifest."
-    )
-    try expect(
-        migratedSidecar == "scratch",
-        "Migration should copy large scratch sidecars before the manifest."
-    )
-    try expect(
-        !didMigrateAgain,
-        "Migration should not overwrite an existing container session."
-    )
-}
-
 func testTrimTrailingWhitespace() throws {
     let result = BasicTextTransforms.trimTrailingWhitespace("one  \ntwo\t\nthree")
 
@@ -1690,39 +1652,6 @@ func testDiffEmptyBase() throws {
 
 // MARK: - Regressions for the sandbox, session-recovery, privacy, and transform fixes
 
-func testLegacyStoreDirectoryUsesRealHome() throws {
-    let containerHome = "/Users/tester/Library/Containers/link.ohbee.editor/Data"
-
-    try expect(
-        LocalSessionStore.homePathStrippingContainerSuffix(containerHome) == "/Users/tester",
-        "A sandbox container home should resolve back to the account home."
-    )
-    try expect(
-        LocalSessionStore.homePathStrippingContainerSuffix("/Users/tester") == "/Users/tester",
-        "A non-container home should be returned unchanged."
-    )
-    try expect(
-        LocalSessionStore.realHomeDirectoryPath(sandboxHomePath: containerHome, posixHomePath: "/Users/tester")
-            == "/Users/tester",
-        "The POSIX account home should win over the container home."
-    )
-    try expect(
-        LocalSessionStore.realHomeDirectoryPath(sandboxHomePath: containerHome, posixHomePath: nil)
-            == "/Users/tester",
-        "Without a POSIX home, the container suffix should still be stripped."
-    )
-
-    let legacyDirectory = LocalSessionStore.legacyStoreDirectory().path
-    try expect(
-        !legacyDirectory.contains("/Library/Containers/"),
-        "The pre-sandbox store directory must never point inside the sandbox container."
-    )
-    try expect(
-        legacyDirectory.hasSuffix("/Library/Application Support/Ohbee Editor"),
-        "The pre-sandbox store directory should be the Application Support folder."
-    )
-}
-
 func testUnsupportedSessionVersionIsReportedAsSuch() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -2503,7 +2432,6 @@ let tests: [(String, () throws -> Void)] = [
     ("duplicate recent file records do not crash launch", testDuplicateRecentFileRecordsDoNotCrashLaunch),
     ("save and load session", testSaveAndLoadSession),
     ("missing session returns nil", testMissingSessionReturnsNil),
-    ("legacy session migration", testLegacySessionMigration),
     ("trim trailing whitespace", testTrimTrailingWhitespace),
     ("trim trailing whitespace handles empty input", testTrimTrailingWhitespaceHandlesEmptyInput),
     ("line transforms", testLineTransforms),
@@ -2575,7 +2503,6 @@ let tests: [(String, () throws -> Void)] = [
     ("diff annotated text", testDiffAnnotatedText),
     ("diff empty base", testDiffEmptyBase),
     ("diff empty changed", testDiffEmptyChanged),
-    ("legacy store directory resolves real home", testLegacyStoreDirectoryUsesRealHome),
     ("readable session still prunes sidecars", testReadableSessionStillPrunesUnusedSidecars),
     ("unsupported session version reported", testUnsupportedSessionVersionIsReportedAsSuch),
     ("failed load moves orphan text out of prune scope", testFailedLoadMovesOrphanTextOutOfPruneScope),

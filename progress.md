@@ -2835,3 +2835,33 @@ Useful lessons for future work:
 
 - A macOS SwiftUI package can compile its Foundation-only target with Command Line Tools while the
   application target fails later. Release tooling should validate the actual UI toolchain first.
+
+## 2026-11-04 - Close Pre-Sandbox Migration Window
+
+Status: success
+
+Success log:
+
+- Removed the temporary home-relative read entitlement after the supported pre-sandbox migration
+  window and two releases containing the migration path.
+- Removed the now-unreachable production migration path and its obsolete unit tests instead of
+  leaving code that silently promises access the sandbox no longer grants.
+- Removed the legacy migration item from the signed-release checklist; app-scoped bookmarks and
+  user-selected read/write access remain unchanged.
+
+Error or blocker log:
+
+- Users upgrading directly from a pre-sandbox build must first run an earlier migration-capable
+  release if they need its saved scratch session imported automatically.
+
+Tests run:
+
+- `make test`: all 107 current self-tests pass; the two removed tests covered only the retired
+  migration path.
+- `plutil -lint Support/Entitlements.plist`: OK.
+- `git diff --check`: clean.
+
+Useful lessons for future work:
+
+- Temporary sandbox exceptions need an explicit removal point. Once removed, related code and QA
+  claims should be retired together so the permission model remains honest and minimal.

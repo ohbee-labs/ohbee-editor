@@ -100,6 +100,4 @@ Use this before tagging a release. Keep the pass focused on local-first editor t
 - [ ] Confirm recent files appear under File > Open Recent.
 - [ ] On a signed, sandboxed build: open a file, quit, relaunch, and confirm the tab keeps file
       access without asking for authorization again (requires the app-scope bookmark entitlement).
-- [ ] On a signed, sandboxed build with pre-sandbox state present: confirm the old session is
-      migrated into the container on first launch.
 - [ ] Confirm no cloud, telemetry, account, remote AI, or network-dependent feature was added.

@@ -334,81 +334,8 @@ public final class LocalSessionStore: SessionPersisting {
             .appendingPathComponent("Library", isDirectory: true)
             .appendingPathComponent("Application Support", isDirectory: true)
 
-        let currentURL = supportDirectory
+        return supportDirectory
             .appendingPathComponent("Ohbee Editor", isDirectory: true)
             .appendingPathComponent("session.json")
-        migrateLegacyStoreIfNeeded(to: currentURL)
-        return currentURL
-    }
-
-    /// Moves the pre-sandbox Application Support state into the app container on first launch.
-    /// The narrowly scoped temporary entitlement in Support/Entitlements.plist permits reading
-    /// this one legacy directory; it can be removed after the supported migration window.
-    private static func migrateLegacyStoreIfNeeded(to currentFileURL: URL) {
-        let currentDirectory = currentFileURL.deletingLastPathComponent()
-        _ = try? migrateLegacyStoreIfNeeded(from: legacyStoreDirectory(), to: currentDirectory)
-    }
-
-    /// The pre-sandbox state directory, resolved against the real account home.
-    public static func legacyStoreDirectory() -> URL {
-        URL(fileURLWithPath: realHomeDirectoryPath(), isDirectory: true)
-            .appendingPathComponent("Library/Application Support/Ohbee Editor", isDirectory: true)
-    }
-
-    /// `FileManager.homeDirectoryForCurrentUser` returns the sandbox container once App Sandbox
-    /// is enabled, so it cannot address pre-sandbox state. Prefer the POSIX account home and
-    /// fall back to stripping the container suffix when the account lookup is unavailable.
-    public static func realHomeDirectoryPath(
-        sandboxHomePath: String = FileManager.default.homeDirectoryForCurrentUser.path,
-        posixHomePath: String? = LocalSessionStore.posixHomeDirectoryPath()
-    ) -> String {
-        if let posixHomePath, !posixHomePath.isEmpty {
-            return posixHomePath
-        }
-
-        return homePathStrippingContainerSuffix(sandboxHomePath)
-    }
-
-    /// `/Users/me/Library/Containers/<bundle-id>/Data` -> `/Users/me`
-    public static func homePathStrippingContainerSuffix(_ path: String) -> String {
-        let components = URL(fileURLWithPath: path).standardizedFileURL.pathComponents
-        guard
-            let containersIndex = components.firstIndex(of: "Containers"),
-            containersIndex >= 1,
-            components[containersIndex - 1] == "Library"
-        else {
-            return path
-        }
-
-        return NSString.path(withComponents: Array(components.prefix(containersIndex - 1)))
-    }
-
-    public static func posixHomeDirectoryPath() -> String? {
-        guard let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir else {
-            return nil
-        }
-
-        let path = String(cString: directory)
-        return path.isEmpty ? nil : path
-    }
-
-    @discardableResult
-    public static func migrateLegacyStoreIfNeeded(from legacyDirectory: URL, to currentDirectory: URL) throws -> Bool {
-        let manager = FileManager.default
-        let legacySession = legacyDirectory.appendingPathComponent("session.json")
-        let currentSession = currentDirectory.appendingPathComponent("session.json")
-        guard legacyDirectory.standardizedFileURL != currentDirectory.standardizedFileURL,
-              !manager.fileExists(atPath: currentSession.path),
-              manager.fileExists(atPath: legacySession.path) else { return false }
-
-        try manager.createDirectory(at: currentDirectory, withIntermediateDirectories: true)
-        let legacySidecars = legacyDirectory.appendingPathComponent("Session Text", isDirectory: true)
-        let currentSidecars = currentDirectory.appendingPathComponent("Session Text", isDirectory: true)
-        if manager.fileExists(atPath: legacySidecars.path), !manager.fileExists(atPath: currentSidecars.path) {
-            try manager.copyItem(at: legacySidecars, to: currentSidecars)
-        }
-        // Copy the manifest last; its presence is the migration completion marker.
-        try manager.copyItem(at: legacySession, to: currentSession)
-        return true
     }
 }
