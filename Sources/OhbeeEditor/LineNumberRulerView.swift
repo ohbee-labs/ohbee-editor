@@ -5,11 +5,15 @@ final class LineNumberRulerView: NSRulerView {
     private weak var textView: NSTextView?
     private var lineMap: LineMap?
     private var cursorLine: Int = 1
+    private var pendingLineMapBuild: DispatchWorkItem?
+    private var lineMapGeneration = 0
 
     // Safety net: skip full-document scans above this character count.
     // isLargeFile already hides the ruler for large files, but this guard
     // protects against edge cases such as a scratch document growing very large.
     private static let rebuildCharacterThreshold = 5_000_000
+    private static let synchronousRebuildCharacterThreshold = 50_000
+    private static let rebuildDebounceInterval: TimeInterval = 0.12
 
     init(scrollView: NSScrollView, textView: NSTextView) {
         super.init(scrollView: scrollView, orientation: .verticalRuler)
@@ -34,7 +38,10 @@ final class LineNumberRulerView: NSRulerView {
 
     required init(coder: NSCoder) { fatalError() }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        pendingLineMapBuild?.cancel()
+        NotificationCenter.default.removeObserver(self)
+    }
 
     override var isFlipped: Bool { true }
 
@@ -60,8 +67,14 @@ final class LineNumberRulerView: NSRulerView {
         guard let storage = notification.object as? NSTextStorage,
               storage.editedMask.contains(.editedCharacters) else { return }
         let charCount = textView.map { ($0.string as NSString).length } ?? 0
-        if charCount <= Self.rebuildCharacterThreshold {
+        if charCount <= Self.synchronousRebuildCharacterThreshold {
+            cancelPendingLineMapBuild()
             rebuildLineMap()
+        } else if charCount <= Self.rebuildCharacterThreshold {
+            scheduleLineMapRebuild()
+        } else {
+            cancelPendingLineMapBuild()
+            lineMap = nil
         }
         needsDisplay = true
         // Defer ruler thickness update to avoid triggering a layout pass while
@@ -76,6 +89,42 @@ final class LineNumberRulerView: NSRulerView {
     private func rebuildLineMap() {
         guard let textView else { lineMap = nil; return }
         lineMap = LineMap(string: textView.string as NSString)
+    }
+
+    /// Large buffers are indexed after typing pauses and off the main thread. Line numbers may be
+    /// briefly stale while the user is typing, but editor input and scrolling remain responsive.
+    private func scheduleLineMapRebuild() {
+        guard let textView else { return }
+        pendingLineMapBuild?.cancel()
+        lineMapGeneration &+= 1
+        let generation = lineMapGeneration
+        let snapshot = textView.string as NSString
+
+        let workItem = DispatchWorkItem { [weak self] in
+            let rebuilt = LineMap(string: snapshot)
+            DispatchQueue.main.async {
+                guard let self,
+                      generation == self.lineMapGeneration,
+                      self.pendingLineMapBuild?.isCancelled == false
+                else { return }
+                self.pendingLineMapBuild = nil
+                self.lineMap = rebuilt
+                self.syncCursorLine()
+                self.updateRuleThicknessIfNeeded()
+                self.needsDisplay = true
+            }
+        }
+        pendingLineMapBuild = workItem
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(
+            deadline: .now() + Self.rebuildDebounceInterval,
+            execute: workItem
+        )
+    }
+
+    private func cancelPendingLineMapBuild() {
+        pendingLineMapBuild?.cancel()
+        pendingLineMapBuild = nil
+        lineMapGeneration &+= 1
     }
 
     private func updateRuleThicknessIfNeeded() {

@@ -2720,3 +2720,30 @@ Useful lessons for future work:
 
 - Search focus and text selection are separate user intents. A focus request should not rely on
   the platform field editor's default selection behavior when preserving the query matters.
+
+## 2026-11-04 - Line Number Editing Performance
+
+Status: success
+
+Success log:
+
+- Kept immediate line-map updates for small documents while debouncing large-document rebuilds.
+- Moved newline scanning for larger buffers to a user-initiated background queue and generation-
+  checked publication, so stale builds cannot replace newer line maps.
+- Cancelled pending work during teardown and stopped retaining a stale map after a scratch buffer
+  exceeds the existing five-million-character safety threshold.
+
+Error or blocker log:
+
+- Large-buffer line numbers can be briefly stale during the 120 ms typing debounce; they refresh
+  after typing pauses. This is intentional to keep input responsive.
+
+Tests run:
+
+- `swift run OhbeeEditorSelfTests`: all 108 self-tests pass.
+- `git diff --check`: clean.
+
+Useful lessons for future work:
+
+- A complete line index is useful for fast lookup, but rebuilding it synchronously per keystroke
+  turns a linear setup cost into visible editor latency.
