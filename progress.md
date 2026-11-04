@@ -2778,3 +2778,32 @@ Useful lessons for future work:
 
 - Autosave responsiveness and crash recovery need different execution semantics: routine writes
   can be asynchronous, while lifecycle flushes must provide an explicit completion boundary.
+
+## 2026-11-04 - Search Evaluation Cancellation
+
+Status: success
+
+Success log:
+
+- Added a thread-safe cancellation token for each debounced store search and cancel the previous
+  token whenever text, query, options, or active-document state starts a newer evaluation.
+- Literal and whole-word matching now check cancellation while collecting ranges, allowing stale
+  tasks to release their captured document snapshot and partial result array promptly.
+- Regex enumeration observes the same cancellation signal through ICU progress callbacks.
+- Added regression coverage proving a cancelled literal search discards partial matches and stops
+  checking promptly instead of scanning every occurrence.
+
+Error or blocker log:
+
+- Foundation's single literal `range(of:)` call cannot be interrupted while it is searching for
+  the next occurrence. Cancellation is observed between matches; regex uses progress callbacks.
+
+Tests run:
+
+- `swift run OhbeeEditorSelfTests`: all 109 self-tests pass, including search cancellation.
+- `git diff --check`: clean.
+
+Useful lessons for future work:
+
+- Generation checks protect published state, but they do not stop obsolete background CPU and
+  memory work. Search needs both stale-result rejection and cooperative cancellation.

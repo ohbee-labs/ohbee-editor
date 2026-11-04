@@ -2,6 +2,23 @@ import Foundation
 import OSLog
 import SwiftUI
 
+private final class SearchEvaluationCancellation {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+}
+
 public enum StatusMessageTone {
     case neutral
     case success
@@ -66,6 +83,7 @@ public final class EditorStore: ObservableObject {
     private var cachedSearchRanges: [NSRange] = []
     private var searchEvaluationGeneration = 0
     private var pendingSearchEvaluation: DispatchWorkItem?
+    private var pendingSearchCancellation: SearchEvaluationCancellation?
     private var didReportBookmarkFailure = false
 
     private static let logger = Logger(subsystem: "link.ohbee.editor", category: "file-access")
@@ -1082,6 +1100,7 @@ public final class EditorStore: ObservableObject {
 
     private func scheduleSearchEvaluation(resetCurrentIndex: Bool, selectOnCompletion: Bool? = nil) {
         pendingSearchEvaluation?.cancel()
+        pendingSearchCancellation?.cancel()
         searchEvaluationGeneration += 1
         let generation = searchEvaluationGeneration
         let previousIndex = currentMatchIndex
@@ -1099,11 +1118,14 @@ public final class EditorStore: ObservableObject {
         let options = searchOptions
         let requestedIndex = resetCurrentIndex ? nil : previousIndex
         let shouldSelectOnCompletion = selectOnCompletion ?? resetCurrentIndex
+        let cancellation = SearchEvaluationCancellation()
         let workItem = DispatchWorkItem { [weak self] in
+            guard !cancellation.isCancelled else { return }
             let evaluation = SearchReplaceEngine.evaluate(
                 in: text,
                 options: options,
-                currentMatchIndex: requestedIndex
+                currentMatchIndex: requestedIndex,
+                isCancelled: { cancellation.isCancelled }
             )
             DispatchQueue.main.async {
                 guard let self,
@@ -1118,6 +1140,7 @@ public final class EditorStore: ObservableObject {
                 }
             }
         }
+        pendingSearchCancellation = cancellation
         pendingSearchEvaluation = workItem
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.08, execute: workItem)
     }

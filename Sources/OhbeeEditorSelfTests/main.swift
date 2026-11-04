@@ -662,6 +662,24 @@ func testEditorStoreCachesSearchEvaluation() throws {
     try expect(Date().timeIntervalSince(startedAt) < 0.1, "Reading cached search state should not rerun matching.")
 }
 
+func testSearchEvaluationStopsWhenCancelled() throws {
+    let text = String(repeating: "alpha beta ", count: 100_000)
+    let options = SearchOptions(query: "alpha")
+    var cancellationChecks = 0
+    let evaluation = SearchReplaceEngine.evaluate(
+        in: text,
+        options: options,
+        currentMatchIndex: nil,
+        isCancelled: {
+            cancellationChecks += 1
+            return cancellationChecks > 2
+        }
+    )
+
+    try expect(evaluation.ranges.isEmpty, "A cancelled search should discard its partial range list.")
+    try expect(cancellationChecks <= 3, "Literal search should observe cancellation during matching.")
+}
+
 func testSearchReplaceLargeLiteralInputCompletes() throws {
     let text = String(repeating: "alpha beta gamma\n", count: 20_000)
     let options = SearchOptions(query: "beta", replacement: "BETA", isCaseSensitive: true)
@@ -2508,6 +2526,7 @@ let tests: [(String, () throws -> Void)] = [
     ("regex safety limits", testRegexSafetyLimits),
     ("whole-word large literal input", testWholeWordLargeLiteralInput),
     ("editor store caches search evaluation", testEditorStoreCachesSearchEvaluation),
+    ("search evaluation cancellation", testSearchEvaluationStopsWhenCancelled),
     ("search replace large literal input", testSearchReplaceLargeLiteralInputCompletes),
     ("close tab behaviors", testCloseTabBehaviors),
     ("close other tabs and language", testCloseOtherTabsAndLanguage),

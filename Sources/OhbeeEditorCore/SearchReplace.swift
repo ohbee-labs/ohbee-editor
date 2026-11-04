@@ -86,18 +86,27 @@ public enum SearchReplaceEngine {
         case matches([NSTextCheckingResult])
         case inputTooLarge
         case timedOut
+        case cancelled
     }
     /// The single entry point for search results. `EditorStore` caches what this returns and
     /// every consumer (match count, navigation, highlighting) reads that cache.
-    public static func evaluate(in text: String, options: SearchOptions, currentMatchIndex: Int?) -> SearchEvaluation {
+    public static func evaluate(
+        in text: String,
+        options: SearchOptions,
+        currentMatchIndex: Int?,
+        isCancelled: () -> Bool = { false }
+    ) -> SearchEvaluation {
         guard !options.query.isEmpty else {
+            return SearchEvaluation(summary: SearchSummary(matchCount: 0, currentMatchIndex: nil), ranges: [])
+        }
+        guard !isCancelled() else {
             return SearchEvaluation(summary: SearchSummary(matchCount: 0, currentMatchIndex: nil), ranges: [])
         }
         if options.usesRegex {
             do {
                 let regex = try regularExpression(for: options)
                 let fullRange = NSRange(location: 0, length: (text as NSString).length)
-                switch regexMatchOutcome(regex: regex, in: text, range: fullRange) {
+                switch regexMatchOutcome(regex: regex, in: text, range: fullRange, isCancelled: isCancelled) {
                 case .inputTooLarge:
                     return SearchEvaluation(
                         summary: SearchSummary(matchCount: 0, currentMatchIndex: nil, errorMessage: RegexSearchError.inputTooLarge.localizedDescription),
@@ -108,6 +117,8 @@ public enum SearchReplaceEngine {
                         summary: SearchSummary(matchCount: 0, currentMatchIndex: nil, errorMessage: RegexSearchError.matchingTimedOut.localizedDescription),
                         ranges: []
                     )
+                case .cancelled:
+                    return SearchEvaluation(summary: SearchSummary(matchCount: 0, currentMatchIndex: nil), ranges: [])
                 case let .matches(matches):
                     let ranges = matches.map(\.range)
                     let index = ranges.isEmpty ? nil : min(max(currentMatchIndex ?? 0, 0), ranges.count - 1)
@@ -123,7 +134,7 @@ public enum SearchReplaceEngine {
                 )
             }
         }
-        let ranges = ranges(in: text, options: options)
+        let ranges = ranges(in: text, options: options, isCancelled: isCancelled)
         let index = ranges.isEmpty ? nil : min(max(currentMatchIndex ?? 0, 0), ranges.count - 1)
         return SearchEvaluation(
             summary: SearchSummary(matchCount: ranges.count, currentMatchIndex: index),
@@ -174,6 +185,8 @@ public enum SearchReplaceEngine {
                         return .failure(message: RegexSearchError.inputTooLarge.localizedDescription)
                     case .timedOut:
                         return .failure(message: RegexSearchError.matchingTimedOut.localizedDescription)
+                    case .cancelled:
+                        return .success(text: text, replacementCount: 0)
                     case let .matches(matches):
                         results = matches
                 }
@@ -208,12 +221,26 @@ public enum SearchReplaceEngine {
         return .success(text: result as String, replacementCount: matches.count)
     }
 
-    private static func ranges(in text: String, options: SearchOptions) -> [NSRange] {
+    private static func ranges(
+        in text: String,
+        options: SearchOptions,
+        isCancelled: () -> Bool = { false }
+    ) -> [NSRange] {
         let source = text as NSString
-        return ranges(in: text, options: options, range: NSRange(location: 0, length: source.length))
+        return ranges(
+            in: text,
+            options: options,
+            range: NSRange(location: 0, length: source.length),
+            isCancelled: isCancelled
+        )
     }
 
-    private static func ranges(in text: String, options: SearchOptions, range: NSRange) -> [NSRange] {
+    private static func ranges(
+        in text: String,
+        options: SearchOptions,
+        range: NSRange,
+        isCancelled: () -> Bool = { false }
+    ) -> [NSRange] {
         guard !options.query.isEmpty else {
             return []
         }
@@ -230,7 +257,12 @@ public enum SearchReplaceEngine {
         if options.usesRegex {
             do {
                 let regex = try regularExpression(for: options)
-                guard let results = timedMatches(regex: regex, in: text, range: boundedRange) else {
+                guard let results = timedMatches(
+                    regex: regex,
+                    in: text,
+                    range: boundedRange,
+                    isCancelled: isCancelled
+                ) else {
                     return []  // timed out — treat as no matches
                 }
                 return results.map(\.range)
@@ -244,21 +276,25 @@ public enum SearchReplaceEngine {
                 in: source,
                 query: options.query,
                 range: boundedRange,
-                isCaseSensitive: options.isCaseSensitive
+                isCaseSensitive: options.isCaseSensitive,
+                isCancelled: isCancelled
             ).filter { isWholeWordRange($0, in: source) }
         }
 
         var ranges: [NSRange] = []
         var searchRange = boundedRange
+        var matchIteration = 0
         let compareOptions: NSString.CompareOptions = options.isCaseSensitive ? [] : [.caseInsensitive]
 
         while searchRange.length > 0 {
+            if matchIteration.isMultiple(of: 64), isCancelled() { return [] }
             let foundRange = source.range(of: options.query, options: compareOptions, range: searchRange)
             guard foundRange.location != NSNotFound else {
                 break
             }
 
             ranges.append(foundRange)
+            matchIteration += 1
             let nextLocation = foundRange.location + max(foundRange.length, 1)
             let boundedEnd = NSMaxRange(boundedRange)
             guard nextLocation < boundedEnd else {
@@ -277,15 +313,19 @@ public enum SearchReplaceEngine {
         in source: NSString,
         query: String,
         range: NSRange,
-        isCaseSensitive: Bool
+        isCaseSensitive: Bool,
+        isCancelled: () -> Bool
     ) -> [NSRange] {
         var results: [NSRange] = []
         var searchRange = range
+        var matchIteration = 0
         let compareOptions: NSString.CompareOptions = isCaseSensitive ? [] : [.caseInsensitive]
         while searchRange.length > 0 {
+            if matchIteration.isMultiple(of: 64), isCancelled() { return [] }
             let found = source.range(of: query, options: compareOptions, range: searchRange)
             guard found.location != NSNotFound else { break }
             results.append(found)
+            matchIteration += 1
             let next = NSMaxRange(found)
             guard next < NSMaxRange(range) else { break }
             searchRange = NSRange(location: next, length: NSMaxRange(range) - next)
@@ -467,7 +507,8 @@ public enum SearchReplaceEngine {
     private static func regexMatchOutcome(
         regex: NSRegularExpression,
         in text: String,
-        range: NSRange
+        range: NSRange,
+        isCancelled: () -> Bool = { false }
     ) -> RegexMatchOutcome {
         guard range.length <= maxRegexInputLength else { return .inputTooLarge }
         let deadline = Date().addingTimeInterval(0.1)
@@ -478,6 +519,10 @@ public enum SearchReplaceEngine {
             options: [.reportProgress],
             range: range
         ) { result, flags, stop in
+            if flags.contains(.progress) || results.count.isMultiple(of: 64), isCancelled() {
+                stop.pointee = true
+                return
+            }
             if flags.contains(.progress), Date() >= deadline {
                 timedOut = true
                 stop.pointee = true
@@ -487,15 +532,24 @@ public enum SearchReplaceEngine {
                 results.append(result)
             }
         }
+        if isCancelled() {
+            return .cancelled
+        }
         return timedOut ? .timedOut : .matches(results)
     }
 
     static func timedMatches(
         regex: NSRegularExpression,
         in text: String,
-        range: NSRange
+        range: NSRange,
+        isCancelled: () -> Bool = { false }
     ) -> [NSTextCheckingResult]? {
-        guard case let .matches(results) = regexMatchOutcome(regex: regex, in: text, range: range) else {
+        guard case let .matches(results) = regexMatchOutcome(
+            regex: regex,
+            in: text,
+            range: range,
+            isCancelled: isCancelled
+        ) else {
             return nil
         }
         return results
