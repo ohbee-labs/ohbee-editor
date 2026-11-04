@@ -5,9 +5,23 @@ VERSION       = 1.1.10
 LSREGISTER    = /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 DEVELOPER_ID ?= "Developer ID Application: Your Name (XXXXXXXXXX)"
 
-.PHONY: build test selftest bundle run dev install install-dev clean icon codesign notarize check-version
+.PHONY: check-toolchain build test selftest bundle run dev install install-dev clean icon codesign notarize check-version
 
-build:
+check-toolchain:
+	@developer_dir=$$(xcode-select -p 2>/dev/null || true); \
+	if [ -z "$$developer_dir" ]; then \
+	  echo "No active Apple developer directory. Install Xcode and run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer"; \
+	  exit 1; \
+	fi; \
+	case "$$developer_dir" in \
+	  */CommandLineTools) \
+	    echo "Ohbee Editor's SwiftUI app target requires the full Xcode toolchain; Command Line Tools alone may be missing SwiftUIMacros."; \
+	    echo "Select Xcode with: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer"; \
+	    exit 1 ;; \
+	esac; \
+	echo "Using Xcode developer directory: $$developer_dir"
+
+build: check-toolchain
 	swift build -c release
 
 test:

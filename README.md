@@ -77,6 +77,8 @@ Safe Share is conservative and best-effort. It helps notice likely sensitive tex
 ## Requirements
 
 - macOS 13 Ventura or later
+- Full Xcode toolchain selected with `xcode-select` (the standalone Command Line Tools may not
+  include the SwiftUI macro plugins required by the app target)
 - No external dependencies — built entirely with Swift Package Manager
 
 ## Build & Install
@@ -99,6 +101,7 @@ HTTPS clone URL: `https://github.com/ohbee-labs/ohbee-editor.git`
 
 | Command | Description |
 |---|---|
+| `make check-toolchain` | Verify full Xcode is selected before compiling the SwiftUI app target |
 | `make dev` | Run via `swift run` for development — no file type registration |
 | `make bundle` | Build release `.app` bundle in the project directory |
 | `make run` | Build release bundle and open it |

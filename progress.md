@@ -2807,3 +2807,31 @@ Useful lessons for future work:
 
 - Generation checks protect published state, but they do not stop obsolete background CPU and
   memory work. Search needs both stale-result rejection and cooperative cancellation.
+
+## 2026-11-04 - Build Toolchain Preflight
+
+Status: success with the local machine still requiring Xcode selection
+
+Success log:
+
+- Added `make check-toolchain` and made release builds run it before compiling the SwiftUI target.
+- The preflight distinguishes missing developer tools from standalone Command Line Tools and gives
+  the exact `xcode-select` command needed to activate a full Xcode installation.
+- Documented the full-Xcode requirement in README and the release QA checklist.
+
+Error or blocker log:
+
+- This machine currently selects `/Library/Developer/CommandLineTools`, whose SDK lacks the
+  `SwiftUIMacros` plugin needed by the UI target. The preflight now reports this directly instead
+  of allowing a long compiler failure.
+
+Tests run:
+
+- `make check-toolchain`: failed fast as expected with the Xcode selection command.
+- `make test`: all 109 self-tests pass.
+- `git diff --check`: clean.
+
+Useful lessons for future work:
+
+- A macOS SwiftUI package can compile its Foundation-only target with Command Line Tools while the
+  application target fails later. Release tooling should validate the actual UI toolchain first.

@@ -4,7 +4,8 @@ Use this before tagging a release. Keep the pass focused on local-first editor t
 
 ## Build and Package
 
-- [ ] Run `swift build`.
+- [ ] Run `make check-toolchain` and confirm the full Xcode developer directory is active.
+- [ ] Run `make build`.
 - [ ] Run `swift run OhbeeEditorSelfTests`.
 - [ ] Run `make check-version` and confirm `Makefile`, `Support/Info.plist`, and `README.md` agree.
 - [ ] Confirm `CHANGELOG.md` has no unreleased entries left for this version.
