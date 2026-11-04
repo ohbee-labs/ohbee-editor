@@ -2747,3 +2747,34 @@ Useful lessons for future work:
 
 - A complete line index is useful for fast lookup, but rebuilding it synchronously per keystroke
   turns a linear setup cost into visible editor latency.
+
+## 2026-11-04 - Background Session Persistence
+
+Status: success
+
+Success log:
+
+- Session snapshots are still captured from the store's main-thread state, but JSON encoding,
+  sidecar writes, atomic manifest writes, and sidecar cleanup now run on a serial utility queue.
+- Preserved deterministic write ordering so an older autosave cannot overwrite a newer snapshot.
+- Kept `flushPendingSessionSave` synchronous and made it drain already-enqueued writes, preserving
+  the local recovery contract when the app resigns active or the store is released.
+- Persistence failures still return to the main thread before changing user-visible status.
+
+Error or blocker log:
+
+- Snapshot creation copies the document records on the main thread. Moving mutable editor state
+  itself across queues would add race risk; the expensive encoding and file work are now off-main.
+- Initial review found that `DispatchQueue.sync` may execute its block on the caller, leaving flush
+  I/O on the main thread. Replaced it with async enqueue plus an explicit completion wait.
+
+Tests run:
+
+- `swift run OhbeeEditorSelfTests`: all 108 self-tests pass, including the new assertion that
+  session writes do not execute on the main thread.
+- `git diff --check`: clean.
+
+Useful lessons for future work:
+
+- Autosave responsiveness and crash recovery need different execution semantics: routine writes
+  can be asynchronous, while lifecycle flushes must provide an explicit completion boundary.

@@ -55,6 +55,10 @@ public final class EditorStore: ObservableObject {
     private let sessionStore: SessionPersisting
     private let fileIO: EditorFileIO
     private let sessionSaveDebounceInterval: TimeInterval
+    private let sessionPersistenceQueue = DispatchQueue(
+        label: "link.ohbee.editor.session-persistence",
+        qos: .utility
+    )
     private var pendingSessionSave: DispatchWorkItem?
     private var activeSecurityScopedURLs = Set<URL>()
     private var inFlightFileAccessCounts: [URL: Int] = [:]
@@ -1157,13 +1161,21 @@ public final class EditorStore: ObservableObject {
     }
 
     public func flushPendingSessionSave() {
-        guard pendingSessionSave != nil else {
-            return
-        }
-
+        let hadPendingSave = pendingSessionSave != nil
         pendingSessionSave?.cancel()
         pendingSessionSave = nil
-        saveSession()
+
+        if hadPendingSave {
+            persistSession(makeSessionSnapshot(), waitUntilFinished: true)
+        } else {
+            // Drain an already-enqueued save before the app becomes inactive or the store dies.
+            let drain = DispatchGroup()
+            drain.enter()
+            sessionPersistenceQueue.async {
+                drain.leave()
+            }
+            drain.wait()
+        }
     }
 
     private func setStatus(_ message: String, tone: StatusMessageTone = .neutral) {
@@ -1175,16 +1187,39 @@ public final class EditorStore: ObservableObject {
         pendingSessionSave?.cancel()
         pendingSessionSave = nil
 
+        persistSession(makeSessionSnapshot(), waitUntilFinished: false)
+    }
+
+    private func makeSessionSnapshot() -> EditorSession {
         let docsToSave = documents.map { sessionDocumentRecord(from: $0) }
-        let session = EditorSession(
+        return EditorSession(
             selectedDocumentID: selectedDocumentID,
             documents: docsToSave
         )
+    }
 
-        do {
-            try sessionStore.saveSession(session)
-        } catch {
-            setStatus("Could not save session: \(error.localizedDescription)", tone: .warning)
+    private func persistSession(_ session: EditorSession, waitUntilFinished: Bool) {
+        let sessionStore = sessionStore
+        let operation = { [weak self] in
+            do {
+                try sessionStore.saveSession(session)
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    self?.setStatus("Could not save session: \(error.localizedDescription)", tone: .warning)
+                }
+            }
+        }
+
+        if waitUntilFinished {
+            let completion = DispatchGroup()
+            completion.enter()
+            sessionPersistenceQueue.async {
+                operation()
+                completion.leave()
+            }
+            completion.wait()
+        } else {
+            sessionPersistenceQueue.async(execute: operation)
         }
     }
 

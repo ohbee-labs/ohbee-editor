@@ -27,14 +27,33 @@ final class NoopSessionStore: SessionPersisting {
 }
 
 final class CountingSessionStore: SessionPersisting {
-    private(set) var saveCount = 0
+    private let lock = NSLock()
+    private var storedSaveCount = 0
+    private var storedMainThreadSaveCount = 0
+
+    var saveCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedSaveCount
+    }
+
+    var mainThreadSaveCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedMainThreadSaveCount
+    }
 
     func loadSession() throws -> EditorSession? {
         nil
     }
 
     func saveSession(_ session: EditorSession) throws {
-        saveCount += 1
+        lock.lock()
+        defer { lock.unlock() }
+        storedSaveCount += 1
+        if Thread.isMainThread {
+            storedMainThreadSaveCount += 1
+        }
     }
 }
 
@@ -1137,6 +1156,7 @@ func testDebouncedSessionSaveFlushesOnce() throws {
     try expect(sessionStore.saveCount == 0, "Text edits should schedule session save instead of writing immediately.")
     store.flushPendingSessionSave()
     try expect(sessionStore.saveCount == 1, "Flushing pending session save should write one coalesced session.")
+    try expect(sessionStore.mainThreadSaveCount == 0, "Session file work should not run on the main thread.")
 }
 
 func sqlTokens(_ text: String, kind: SQLTokenKind? = nil) -> [SQLSyntaxToken] {
