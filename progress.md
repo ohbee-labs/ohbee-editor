@@ -2865,3 +2865,83 @@ Useful lessons for future work:
 
 - Temporary sandbox exceptions need an explicit removal point. Once removed, related code and QA
   claims should be retired together so the permission model remains honest and minimal.
+
+## 2026-11-22 - Installed App Logo Launch Crash
+
+Status: partial (source fix verified; GUI release build blocked)
+
+Changed files: `Sources/OhbeeEditor/AboutOhbeeView.swift`, `Makefile`,
+`docs/release-checklist.md`, `CHANGELOG.md`, `progress.md`.
+
+Success log:
+
+- Traced the supplied 1.1.10 (15) launch crash to SwiftPM's fatal `Bundle.module`
+  initialization while rendering `OhbeeLogoImage`.
+- Replaced the trapping accessor with optional image loading from app resources and
+  adjacent SwiftPM resource directories. Missing or invalid images use the existing
+  system-symbol fallback. Cache the image once.
+- Packaging now fails if the top-level logo copy fails. Release QA now includes
+  launching away from the build tree and checking the missing-resource fallback.
+
+Tests run:
+
+- Full self-test suite passed using
+  `CLANG_MODULE_CACHE_PATH=/tmp/ohbee-clang-cache SWIFTPM_MODULECACHE_OVERRIDE=/tmp/ohbee-swift-cache swift run --disable-sandbox OhbeeEditorSelfTests`.
+- Standalone AppKit regression probe using the actual logo-loading closure passed
+  for absent resources, a packaged logo, a nested SwiftPM logo, and an invalid image.
+- `git diff --check`: clean.
+
+Error or blocker log:
+
+- Plain `make test` initially failed because the default compiler cache is outside
+  writable roots; rerunning with temporary cache paths succeeded.
+- `make build` is blocked by the full-Xcode preflight: only
+  `/Library/Developer/CommandLineTools` is installed/selected. The GUI app has not
+  been rebuilt, launched, or replaced in Applications.
+
+Useful lessons for future work:
+
+- Optional branding must not initialize a fatal resource-bundle accessor.
+- A build-tree launch is insufficient validation for a relocated application.
+
+Next step: install/select full Xcode, build and sign the corrected app using the
+existing release workflow, then verify launch from Applications.
+
+## 2026-11-23 - Build Installable Launch Fix
+
+Status: success
+
+Success log:
+
+- Built the corrected ARM64 release app with the installed macOS 26.5 SDK, bypassing
+  the macOS 27.2 SDK's missing SwiftUIMacros plugin without requiring Xcode.
+- Changed the search field's NSText selection assignment to the compatible
+  `selectedRange` property; search focus behavior is unchanged.
+- Packaged `Ohbee Editor.app` and `Ohbee Editor-1.1.10-launch-fix.zip` in the project
+  root. Kept version 1.1.10 (15); this is a local fix build, not a tagged release.
+- Applied and verified an ad-hoc signature. Like the currently installed development
+  app, this artifact is unsandboxed; no Developer ID or notarization was used.
+- Did not overwrite the user's installed application.
+
+Tests run:
+
+- Full self-test suite: passed.
+- Release build: `CLANG_MODULE_CACHE_PATH=/tmp/ohbee-clang-cache SWIFTPM_MODULECACHE_OVERRIDE=/tmp/ohbee-swift-cache swift build --disable-sandbox --build-system native --scratch-path .build/sdk26 --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk -c release --product OhbeeEditor`.
+- `codesign --verify --deep --strict`: passed; packaged Info.plist lint: passed.
+- Relocated app smoke test outside the execution sandbox: stayed running for six
+  seconds, then terminated by the test. The execution sandbox's first launch probe
+  exited with SIGABRT, so it was repeated outside that sandbox successfully.
+- `git diff --check`: clean.
+
+Error or blocker log:
+
+- Default macOS 27.2 SDK release build confirmed missing SwiftUIMacros. The installed
+  26.5 SDK supports the existing property-wrapper APIs and built successfully.
+
+Useful lessons for future work:
+
+- A compatible installed SDK can unblock local builds without changing app logic.
+- Current SwiftPM defaults to a different build backend/output directory; explicitly
+  select the native backend when using this local SDK workaround.
+
+Next step: user quits the installed app and copies the new app into Applications.

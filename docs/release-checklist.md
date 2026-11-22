@@ -12,6 +12,8 @@ Use this before tagging a release. Keep the pass focused on local-first editor t
 - [ ] Write `docs/release-notes/<version>.md` and confirm it matches the changelog.
 - [ ] Run `make bundle` when preparing a user-facing build.
 - [ ] Confirm `Ohbee Editor.app` launches from Finder.
+- [ ] Copy the app to a directory outside the repository and launch it with the build directory unavailable; confirm the main window and About logo load.
+- [ ] In an unsigned test copy, remove the logo and resource bundle; confirm the app opens with the fallback symbol.
 - [ ] Confirm the About window shows the intended app version.
 
 ## First Launch and Editing

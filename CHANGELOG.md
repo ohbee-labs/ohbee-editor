@@ -4,6 +4,13 @@ All notable user-facing changes to Ohbee Editor are tracked here.
 
 This project follows small, practical releases. Version numbers are maintained in `Makefile`, `Support/Info.plist`, and `README.md`; run `make check-version` to confirm the three agree before tagging.
 
+## Unreleased
+
+### Fixed
+
+- Prevent a launch crash in installed apps when SwiftPM cannot locate its resource bundle. Load the logo from packaged resources and fall back to a system symbol if unavailable.
+- Fail packaging when the required logo cannot be copied instead of silently omitting it.
+
 ## 1.1.10 - 2026-09-10
 
 A focused launch-reliability release covering every change since the 1.1.9 go-live commit.

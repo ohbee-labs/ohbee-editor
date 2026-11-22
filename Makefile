@@ -35,7 +35,7 @@ bundle: build
 	mkdir -p $(BUNDLE)/MacOS $(BUNDLE)/Resources
 	cp .build/release/$(BINARY) $(BUNDLE)/MacOS/$(BINARY)
 	cp Support/Info.plist $(BUNDLE)/Info.plist
-	cp Sources/OhbeeEditor/Resources/logo.png $(BUNDLE)/Resources/ 2>/dev/null || true
+	cp Sources/OhbeeEditor/Resources/logo.png $(BUNDLE)/Resources/
 	@if [ -f Support/AppIcon.icns ]; then \
 	  cp Support/AppIcon.icns $(BUNDLE)/Resources/AppIcon.icns; \
 	elif [ -f Sources/OhbeeEditor/Resources/logo.png ]; then \

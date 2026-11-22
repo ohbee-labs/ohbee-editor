@@ -48,7 +48,7 @@ struct SearchTextField: NSViewRepresentable {
         // Find should preserve the query and put a zero-length caret at its end instead.
         if let editor = textField.currentEditor() {
             let end = (textField.stringValue as NSString).length
-            editor.setSelectedRange(NSRange(location: end, length: 0))
+            editor.selectedRange = NSRange(location: end, length: 0)
         }
     }
 

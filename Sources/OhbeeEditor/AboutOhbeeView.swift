@@ -85,13 +85,28 @@ struct OhbeeLogoImage: View {
         }
     }
 
-    private static var logoImage: NSImage? {
-        guard let url = Bundle.module.url(forResource: "logo", withExtension: "png") else {
-            return nil
-        }
+    private static let logoImage: NSImage? = {
+        // SwiftPM's generated Bundle.module accessor traps when its bundle cannot
+        // be found after installation. Branding must never prevent the editor opening.
+        let resourceDirectories = [
+            Bundle.main.resourceURL,
+            Bundle.main.bundleURL,
+            Bundle.main.executableURL?.deletingLastPathComponent()
+        ].compactMap { $0 }
 
-        return NSImage(contentsOf: url)
-    }
+        for directory in resourceDirectories {
+            let candidates = [
+                directory.appendingPathComponent("logo.png"),
+                directory.appendingPathComponent("OhbeeEditor_OhbeeEditor.bundle/logo.png")
+            ]
+            for url in candidates {
+                if let image = NSImage(contentsOf: url) {
+                    return image
+                }
+            }
+        }
+        return nil
+    }()
 }
 
 private struct PrincipleRow: View {
