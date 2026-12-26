@@ -2234,6 +2234,119 @@ func testSafeShareFindingsCarryLineNumbers() throws {
     )
 }
 
+func testSaveKeepsFileEncoding() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let files: [(name: String, bytes: [UInt8], text: String, encoding: String)] = [
+        ("utf8", Array("né".utf8), "né", "UTF-8"),
+        ("utf8-bom", [0xEF, 0xBB, 0xBF, 0x61], "a", "UTF-8 with BOM"),
+        ("utf16le", [0xFF, 0xFE, 0x61, 0, 0x0A, 0], "a\n", "UTF-16 LE"),
+        ("utf16be", [0xFE, 0xFF, 0, 0x61, 0xD8, 0x3D, 0xDE, 0], "a\u{1F600}", "UTF-16 BE"),
+        ("utf32le", [0xFF, 0xFE, 0, 0, 0x61, 0, 0, 0], "a", "UTF-32 LE"),
+        ("latin", [0x63, 0x61, 0x66, 0xE9], "café", String.localizedName(of: .windowsCP1252)),
+        ("empty", [], "", "UTF-8")
+    ]
+    let fileIO = EditorFileIO()
+    for file in files {
+        let url = directory.appendingPathComponent(file.name)
+        try Data(file.bytes).write(to: url)
+        var document = try fileIO.openDocument(from: url)
+        try expect(document.text == file.text, "\(file.name) should decode, got \(document.text.debugDescription).")
+        try expect(document.fileEncoding?.displayName == file.encoding, "\(file.name) should be \(file.encoding).")
+
+        // The encoding has to survive a relaunch with unsaved edits.
+        document = try JSONDecoder().decode(EditorDocument.self, from: JSONEncoder().encode(document))
+        try fileIO.save(document, to: url)
+        let saved = try Data(contentsOf: url)
+        try expect(Array(saved) == file.bytes, "Saving \(file.name) unchanged should write the same bytes.")
+    }
+
+    // Encodings that only the file's metadata tells, as written by other Mac apps.
+    let tagged: [(tag: String, bytes: [UInt8], text: String)] = [
+        ("shift_jis;2561", [0x82, 0xB1, 0x82, 0xF1], "こん"),
+        ("utf-16;256", [0, 0x61, 0x30, 0x93], "aん")
+    ]
+    for file in tagged {
+        let url = directory.appendingPathComponent(file.tag)
+        try Data(file.bytes).write(to: url)
+        let status = file.tag.withCString { setxattr(url.path, "com.apple.TextEncoding", $0, strlen($0), 0, 0) }
+        try expect(status == 0, "The encoding attribute should be written.")
+        for _ in 0..<2 {
+            let document = try fileIO.openDocument(from: url)
+            try expect(document.text == file.text, "\(file.tag) should decode, got \(document.text.debugDescription).")
+            try fileIO.save(document, to: url)
+            let saved = try Data(contentsOf: url)
+            try expect(Array(saved) == file.bytes, "Saving \(file.tag) unchanged should write the same bytes.")
+        }
+
+        // Save As: to a new file, and over a file whose metadata names another encoding.
+        let copy = directory.appendingPathComponent("copy of \(file.tag)")
+        let other = directory.appendingPathComponent("other than \(file.tag)")
+        try "old".write(to: other, atomically: true, encoding: .utf8)
+        _ = "utf-8;134217984".withCString { setxattr(other.path, "com.apple.TextEncoding", $0, strlen($0), 0, 0) }
+        let document = try fileIO.openDocument(from: url)
+        for target in [copy, other] {
+            try fileIO.save(document, to: target)
+            let text = try fileIO.openDocument(from: target).text
+            try expect(text == file.text, "A copy of \(file.tag) should open again, got \(text.debugDescription).")
+        }
+    }
+
+    let truncated = directory.appendingPathComponent("truncated")
+    try Data([0xFF, 0xFE, 0x61, 0x00, 0x62]).write(to: truncated)
+    let truncatedDocument = try? fileIO.openDocument(from: truncated)
+    try expect(truncatedDocument == nil, "A truncated file must not open, because saving would drop its last byte.")
+
+    let binary = directory.appendingPathComponent("binary")
+    try Data([0x89, 0x50, 0x00, 0xFF]).write(to: binary)
+    let binaryDocument = try? fileIO.openDocument(from: binary)
+    try expect(binaryDocument == nil, "Binary data should not open as text.")
+}
+
+func testSaveFallsBackToUTF8() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("latin.txt")
+    try Data([0x63, 0x61, 0x66, 0xE9]).write(to: url)
+    let store = EditorStore(sessionStore: NoopSessionStore())
+    store.openDocument(from: url)
+    try waitUntil("The file should load.") { store.selectedDocument?.text == "café" }
+
+    store.applyTransform(named: "Edit") { _ in .success(text: "café tiếng Việt", summary: "Edited.") }
+    try expect(store.saveSelectedDocument(), "Save should succeed.")
+    let saved = try String(contentsOf: url, encoding: .utf8)
+    try expect(saved == "café tiếng Việt", "Text that the encoding cannot store should be saved as UTF-8.")
+    try expect(store.statusMessage?.contains("as UTF-8") == true, "The changed encoding should be announced.")
+
+    let other = directory.appendingPathComponent("other.txt")
+    try Data([0xE9]).write(to: other)
+    store.openDocument(from: other)
+    try waitUntil("The file should load.") { store.selectedDocument?.text == "é" }
+    store.applyTransform(named: "Edit") { _ in .success(text: "Việt", summary: "Edited.") }
+    try expect(store.saveAllDocuments().convertedToUTF8Count == 1, "Save All should count the changed encoding.")
+    try expect(store.statusMessageTone == .warning, "Save All should announce the changed encoding.")
+}
+
+func testSaveFollowsSymbolicLinks() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let target = directory.appendingPathComponent("target.txt")
+    let link = directory.appendingPathComponent("link.txt")
+    try "old".write(to: target, atomically: true, encoding: .utf8)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+    let fileIO = EditorFileIO()
+    var document = try fileIO.openDocument(from: link)
+    document.text = "new text"
+    try fileIO.save(document, to: link)
+    let targetText = try String(contentsOf: target, encoding: .utf8)
+    try expect(targetText == "new text", "Saving through a link should write the file it points to.")
+    let linkType = try FileManager.default.attributesOfItem(atPath: link.path)[.type] as? FileAttributeType
+    try expect(linkType == .typeSymbolicLink, "Saving should keep the link.")
+    try expect(EditorFileIO.byteCount(of: link) == 8, "File size should be that of the linked file.")
+}
+
 func testTrackingRemovalKeepsOtherParametersExactly() throws {
     let cases = [
         ("https://x.test/?q=a%2Bb%3Bc&utm_source=n&r=1+2&empty&k=", "https://x.test/?q=a%2Bb%3Bc&r=1+2&empty&k="),
@@ -3002,6 +3115,9 @@ let tests: [(String, () throws -> Void)] = [
     ("regex allows bounded repetition", testRegexAllowsBoundedRepetition),
     ("ambiguous regex stopped by deadline", testAmbiguousRegexIsStoppedByDeadline),
     ("safe share findings carry line numbers", testSafeShareFindingsCarryLineNumbers),
+    ("save keeps file encoding", testSaveKeepsFileEncoding),
+    ("save falls back to UTF-8", testSaveFallsBackToUTF8),
+    ("save follows symbolic links", testSaveFollowsSymbolicLinks),
     ("tracking removal keeps other parameters exactly", testTrackingRemovalKeepsOtherParametersExactly),
     ("trailing whitespace on wide lines", testTrailingWhitespaceOnWideLines),
     ("safe share handles large input quickly", testSafeShareHandlesLargeInputQuickly),

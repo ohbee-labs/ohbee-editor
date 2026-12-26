@@ -26,11 +26,16 @@ public enum EditorFileError: LocalizedError {
     }
 }
 
+public struct TextFileContent {
+    public let text: String
+    public let encoding: TextFileEncoding
+}
+
 public struct EditorFileIO {
     public init() {}
 
     public func openDocument(from fileURL: URL) throws -> EditorDocument {
-        let text = try readText(from: fileURL)
+        let content = try readContent(from: fileURL)
         let now = Date()
         let fileSize = Self.byteCount(of: fileURL) ?? 0
         let isLargeFile = LargeFilePolicy.classify(byteCount: fileSize) != .normal
@@ -38,32 +43,66 @@ public struct EditorFileIO {
         return EditorDocument(
             id: UUID(),
             title: fileURL.lastPathComponent,
-            text: text,
+            text: content.text,
             fileURL: fileURL,
             isScratch: false,
             isDirty: false,
             createdAt: now,
             updatedAt: now,
+            fileEncoding: content.encoding,
             isLargeFile: isLargeFile
         )
     }
 
-    public func save(_ document: EditorDocument, to fileURL: URL) throws {
-        try document.text.write(
-            to: fileURL,
-            atomically: true,
-            encoding: .utf8
-        )
+    /// Writes the document in the encoding it was read with. Returns the encoding used, which is
+    /// UTF-8 when the original one cannot store the text any more.
+    @discardableResult
+    public func save(_ document: EditorDocument, to fileURL: URL) throws -> TextFileEncoding {
+        // An atomic write replaces the item at the path. Without this a symbolic link would turn
+        // into a regular file and the file it points to would stay unchanged.
+        let targetURL = fileURL.resolvingSymlinksInPath()
+
+        if let encoding = document.fileEncoding, encoding != .utf8, let data = encoding.encode(document.text) {
+            let wasRecorded = getxattr(targetURL.path, Self.encodingAttribute, nil, 0, 0, 0) >= 0
+            try data.write(to: targetURL, options: .atomic)
+            // An atomic write creates a new file. Without this attribute an encoding such as
+            // Shift-JIS could not be recognized when the file is opened again.
+            if wasRecorded || encoding.needsRecording, let name = encoding.recordedName {
+                Self.setExtendedAttribute(Self.encodingAttribute, to: Data(name.utf8), of: targetURL)
+            }
+            return encoding
+        }
+
+        try document.text.write(to: targetURL, atomically: true, encoding: .utf8)
+        return .utf8
+    }
+
+    private static let encodingAttribute = "com.apple.TextEncoding"
+
+    private static func setExtendedAttribute(_ name: String, to value: Data, of fileURL: URL) {
+        _ = value.withUnsafeBytes {
+            setxattr(fileURL.path, name, $0.baseAddress, value.count, 0, 0)
+        }
     }
 
     public func readText(from fileURL: URL) throws -> String {
-        if let utf8Text = try? String(contentsOf: fileURL, encoding: .utf8) {
-            return utf8Text
+        try readContent(from: fileURL).text
+    }
+
+    public func readContent(from fileURL: URL) throws -> TextFileContent {
+        let data = try Data(contentsOf: fileURL)
+        if let decoded = TextFileEncoding.decode(data) {
+            return TextFileContent(text: decoded.text, encoding: decoded.encoding)
         }
 
-        var detectedEncoding = String.Encoding.utf8
-        if let text = try? String(contentsOf: fileURL, usedEncoding: &detectedEncoding) {
-            return text
+        // Uses the encoding that another app recorded in the file's metadata, if any.
+        var recordedEncoding = String.Encoding.utf8
+        if let text = try? String(contentsOf: fileURL, usedEncoding: &recordedEncoding) {
+            return TextFileContent(text: text, encoding: TextFileEncoding(recorded: recordedEncoding, text: text, data: data))
+        }
+
+        if let decoded = TextFileEncoding.decodeAsWindowsLatin(data) {
+            return TextFileContent(text: decoded.text, encoding: decoded.encoding)
         }
 
         throw EditorFileError.unreadableText
@@ -77,8 +116,10 @@ public struct EditorFileIO {
 
     /// Returns local filesystem metadata for a file-backed document, or nil when the file is unavailable.
     public static func metadata(for fileURL: URL) -> EditorFileMetadata? {
-        guard FileManager.default.fileExists(atPath: fileURL.path),
-              let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path) else {
+        // `attributesOfItem` describes a symbolic link itself, not the file it points to.
+        let path = fileURL.resolvingSymlinksInPath().path
+        guard FileManager.default.fileExists(atPath: path),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: path) else {
             return nil
         }
 

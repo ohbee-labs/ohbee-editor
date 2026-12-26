@@ -127,11 +127,15 @@ struct EditorFileCommands {
         case .closeWithoutSaving:
             close()
         case .saveThenClose, .saveAllThenClose:
-            guard saveDirtyDocuments(in: documents) else {
+            guard let warnings = saveDirtyDocuments(in: documents) else {
                 return
             }
 
             close()
+            // Closing reports its own status, which would hide what the user needs to know.
+            if !warnings.isEmpty {
+                store.reportOperationStatus(warnings.joined(separator: " "), tone: .warning)
+            }
         case .cancel:
             return
         }
@@ -140,8 +144,10 @@ struct EditorFileCommands {
     /// Saves every dirty document that is about to close. Unsaved notes go through Save As so
     /// the user decides where new files land. A cancelled or failed save aborts the close, so a
     /// buffer is never discarded because part of the batch could not be written.
-    private func saveDirtyDocuments(in documents: [EditorDocument]) -> Bool {
+    /// Returns warnings about files that were saved, or nil when the close must not go on.
+    private func saveDirtyDocuments(in documents: [EditorDocument]) -> [String]? {
         let previousSelectionID = store.selectedDocumentID
+        var warnings: [String] = []
 
         for document in documents where document.isDirty {
             store.selectDocument(document.id)
@@ -153,10 +159,14 @@ struct EditorFileCommands {
                     "Close cancelled: \(document.title) was not saved.",
                     tone: .warning
                 )
-                return false
+                return nil
+            }
+
+            if store.statusMessageTone == .warning, let warning = store.statusMessage {
+                warnings.append(warning)
             }
         }
 
-        return true
+        return warnings
     }
 }

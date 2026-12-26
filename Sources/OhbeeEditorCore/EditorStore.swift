@@ -32,6 +32,8 @@ public struct SaveAllResult: Equatable {
     public let skippedReadOnlyCount: Int
     public let skippedUnauthorizedCount: Int
     public let failedCount: Int
+    /// Saved files whose original encoding could not store the text any more.
+    public let convertedToUTF8Count: Int
 
     public init(
         savedCount: Int,
@@ -39,7 +41,8 @@ public struct SaveAllResult: Equatable {
         skippedCleanCount: Int,
         skippedReadOnlyCount: Int,
         skippedUnauthorizedCount: Int = 0,
-        failedCount: Int
+        failedCount: Int,
+        convertedToUTF8Count: Int = 0
     ) {
         self.savedCount = savedCount
         self.skippedScratchCount = skippedScratchCount
@@ -47,6 +50,7 @@ public struct SaveAllResult: Equatable {
         self.skippedReadOnlyCount = skippedReadOnlyCount
         self.skippedUnauthorizedCount = skippedUnauthorizedCount
         self.failedCount = failedCount
+        self.convertedToUTF8Count = convertedToUTF8Count
     }
 }
 
@@ -612,7 +616,10 @@ public final class EditorStore: ObservableObject {
                         tone: .warning
                     )
                 } else {
-                    self.setStatus("Opened \(fileURL.lastPathComponent).")
+                    let encoding = self.documents.first { $0.id == placeholder.id }?.fileEncoding ?? .utf8
+                    self.setStatus(encoding == .utf8
+                        ? "Opened \(fileURL.lastPathComponent)."
+                        : "Opened \(fileURL.lastPathComponent) as \(encoding.displayName).")
                 }
                 self.saveSession()
                 self.addRecentFile(fileURL)
@@ -647,11 +654,11 @@ public final class EditorStore: ObservableObject {
 
         let fileIO = fileIO
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Result { () throws -> String in
+            let result = Result { () throws -> TextFileContent in
                 guard sizeCategory != .tooLarge else {
                     throw EditorFileError.tooLarge(maximumByteCount: LargeFilePolicy.maximumByteLimit)
                 }
-                return try fileIO.readText(from: fileURL)
+                return try fileIO.readContent(from: fileURL)
             }
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -661,9 +668,10 @@ public final class EditorStore: ObservableObject {
                       self.documents[index].fileURL == fileURL else { return }
 
                 switch result {
-                case let .success(text):
+                case let .success(content):
                     var document = self.documents[index]
-                    document.text = text
+                    document.text = content.text
+                    document.fileEncoding = content.encoding
                     document.loadState = .loaded
                     document.isMissingFile = false
                     document.updatedAt = Date()
@@ -840,9 +848,11 @@ public final class EditorStore: ObservableObject {
 
         retainSecurityScopedAccess(for: fileURL)
         do {
-            try fileIO.save(documents[index], to: fileURL)
+            let writtenEncoding = try fileIO.save(documents[index], to: fileURL)
 
             var document = documents[index]
+            let replacedEncoding = document.fileEncoding.flatMap { $0 == writtenEncoding ? nil : $0 }
+            document.fileEncoding = writtenEncoding
             document.fileURL = fileURL
             document.securityScopedBookmark = makeSecurityScopedBookmark(for: fileURL)
             document.title = fileURL.lastPathComponent
@@ -857,7 +867,15 @@ public final class EditorStore: ObservableObject {
             documents[index] = document
             reconcileSecurityScopedAccess()
             addRecentFile(fileURL)
-            setStatus("Saved \(document.title).")
+            if let replacedEncoding {
+                setStatus(
+                    "Saved \(document.title) as UTF-8, because "
+                        + "\(replacedEncoding.displayName) cannot store some of its characters.",
+                    tone: .warning
+                )
+            } else {
+                setStatus("Saved \(document.title).")
+            }
             saveSession()
             return true
         } catch {
@@ -875,6 +893,7 @@ public final class EditorStore: ObservableObject {
         var skippedReadOnlyCount = 0
         var skippedUnauthorizedCount = 0
         var failedCount = 0
+        var convertedToUTF8Count = 0
 
         for index in documents.indices {
             guard documents[index].isDirty else {
@@ -903,7 +922,11 @@ public final class EditorStore: ObservableObject {
             // access lease that saving the selected document takes.
             retainSecurityScopedAccess(for: fileURL)
             do {
-                try fileIO.save(documents[index], to: fileURL)
+                let writtenEncoding = try fileIO.save(documents[index], to: fileURL)
+                if let encoding = documents[index].fileEncoding, encoding != writtenEncoding {
+                    convertedToUTF8Count += 1
+                }
+                documents[index].fileEncoding = writtenEncoding
                 documents[index].isDirty = false
                 documents[index].updatedAt = Date()
                 savedCount += 1
@@ -925,9 +948,12 @@ public final class EditorStore: ObservableObject {
             skippedCleanCount: skippedCleanCount,
             skippedReadOnlyCount: skippedReadOnlyCount,
             skippedUnauthorizedCount: skippedUnauthorizedCount,
-            failedCount: failedCount
+            failedCount: failedCount,
+            convertedToUTF8Count: convertedToUTF8Count
         )
-        let hasWarning = result.failedCount > 0 || result.skippedUnauthorizedCount > 0
+        let hasWarning = result.failedCount > 0
+            || result.skippedUnauthorizedCount > 0
+            || result.convertedToUTF8Count > 0
         setStatus(saveAllStatus(for: result), tone: hasWarning ? .warning : .neutral)
         return result
     }
@@ -1202,6 +1228,10 @@ public final class EditorStore: ObservableObject {
         }
         if result.failedCount > 0 {
             parts.append(result.failedCount == 1 ? "failed 1 file" : "failed \(result.failedCount) files")
+        }
+
+        if result.convertedToUTF8Count > 0 {
+            parts.append("\(result.convertedToUTF8Count) now UTF-8 because the original encoding cannot store the text")
         }
 
         return parts.joined(separator: ", ") + "."
