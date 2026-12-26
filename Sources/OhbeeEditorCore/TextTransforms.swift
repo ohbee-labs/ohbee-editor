@@ -19,14 +19,7 @@ public enum BasicTextTransforms {
 
     public static func trimTrailingWhitespace(_ text: String) -> TextTransformResult {
         let lines = TextLineTools.contentLines(in: text)
-        let trimmedLines = lines.map { line in
-            line.replacingOccurrences(
-                of: #"[ \t]+$"#,
-                with: "",
-                options: .regularExpression
-            )
-        }
-
+        let trimmedLines = lines.map(removingTrailingBlanks)
         let changedLineCount = zip(lines, trimmedLines).filter { $0 != $1 }.count
         let summary = changedLineCount == 1
             ? "Trimmed trailing whitespace on 1 line."
@@ -151,13 +144,9 @@ public enum BasicTextTransforms {
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         let withoutFence = removeSurroundingCodeFence(normalized)
-        let trailingTrimmed = TextLineTools.splitLines(withoutFence).map { line in
-            line.replacingOccurrences(
-                of: #"[ \t]+$"#,
-                with: "",
-                options: .regularExpression
-            )
-        }.joined(separator: "\n")
+        let trailingTrimmed = TextLineTools.splitLines(withoutFence)
+            .map(removingTrailingBlanks)
+            .joined(separator: "\n")
         let compactedBlankLines = trailingTrimmed.replacingOccurrences(
             of: #"\n{3,}"#,
             with: "\n\n",
@@ -168,6 +157,22 @@ public enum BasicTextTransforms {
             text: compactedBlankLines.trimmingCharacters(in: .whitespacesAndNewlines),
             summary: "Cleaned AI output."
         )
+    }
+
+    /// Scans from the end of the line. The regex `[ \t]+$` retries at every space of an inner
+    /// run, which takes quadratic time on wide, space-padded lines.
+    private static func removingTrailingBlanks(_ line: String) -> String {
+        let space = UInt8(ascii: " ")
+        let tab = UInt8(ascii: "\t")
+        guard let last = line.utf8.last, last == space || last == tab else {
+            return line
+        }
+
+        guard let lastKept = line.utf8.lastIndex(where: { $0 != space && $0 != tab }) else {
+            return ""
+        }
+
+        return String(line[..<line.utf8.index(after: lastKept)])
     }
 
     private static func lineSummary(_ verb: String, count: Int) -> String {

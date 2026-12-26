@@ -2110,6 +2110,26 @@ func testSafeShareFindingsCarryLineNumbers() throws {
     )
 }
 
+func testTrailingWhitespaceOnWideLines() throws {
+    let wideLine = "a" + String(repeating: " ", count: 200_000) + "b"
+    let start = Date()
+    try expect(
+        BasicTextTransforms.trimTrailingWhitespace(wideLine + " \t\n \t \nxin chào \u{1F44B}🏽  ") == .success(
+            text: wideLine + "\n\nxin chào \u{1F44B}🏽",
+            summary: "Trimmed trailing whitespace on 3 lines."
+        ),
+        "Only trailing spaces and tabs should be removed."
+    )
+    try expect(
+        BasicTextTransforms.cleanAIOutput("```\n\(wideLine)  \n```") == .success(
+            text: wideLine,
+            summary: "Cleaned AI output."
+        ),
+        "Clean AI Output should keep spaces inside a line."
+    )
+    try expect(Date().timeIntervalSince(start) < 5, "Wide lines should not take quadratic time.")
+}
+
 func testSafeShareHandlesLargeInputQuickly() throws {
     let samples = [
         "blank lines": String(repeating: "\n", count: 200_000),
@@ -2825,6 +2845,7 @@ let tests: [(String, () throws -> Void)] = [
     ("regex allows bounded repetition", testRegexAllowsBoundedRepetition),
     ("ambiguous regex stopped by deadline", testAmbiguousRegexIsStoppedByDeadline),
     ("safe share findings carry line numbers", testSafeShareFindingsCarryLineNumbers),
+    ("trailing whitespace on wide lines", testTrailingWhitespaceOnWideLines),
     ("safe share handles large input quickly", testSafeShareHandlesLargeInputQuickly),
     ("safe share rejects wide numeric columns", testSafeShareRejectsWideNumericColumns),
     ("save as clears authorization requirement", testSaveAsClearsAuthorizationRequirement),
