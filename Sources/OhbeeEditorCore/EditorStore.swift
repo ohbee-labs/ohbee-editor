@@ -1067,6 +1067,7 @@ public final class EditorStore: ObservableObject {
         guard let index = selectedDocumentIndex else {
             return
         }
+        guard canReplaceText(in: documents[index]) else { return }
         guard currentSearchMatchRange != nil else {
             setStatus("Search results are updating.", tone: .warning)
             return
@@ -1093,6 +1094,8 @@ public final class EditorStore: ObservableObject {
             return
         }
 
+        guard canReplaceText(in: documents[index]) else { return }
+
         switch SearchReplaceEngine.replaceAll(
             in: documents[index].text,
             options: searchOptions
@@ -1102,6 +1105,18 @@ public final class EditorStore: ObservableObject {
         case let .failure(message):
             setStatus(message, tone: .warning)
         }
+    }
+
+    private func canReplaceText(in document: EditorDocument) -> Bool {
+        if let reason = document.textUnavailableReason {
+            setStatus("Replace: \(reason)", tone: .warning)
+            return false
+        }
+        if document.isReadOnly {
+            setStatus("Replace: this file is read-only. Use Save As to edit a copy.", tone: .warning)
+            return false
+        }
+        return true
     }
 
     private var selectedDocumentIndex: Int? {

@@ -643,7 +643,7 @@ func testSearchEvaluationStopsWhenCancelled() throws {
 }
 
 func testSearchReplaceLargeLiteralInputCompletes() throws {
-    let text = String(repeating: "alpha beta gamma\n", count: 20_000)
+    let text = String(repeating: "alpha beta gamma\n", count: 20_000) + "end"
     let options = SearchOptions(query: "beta", replacement: "BETA", isCaseSensitive: true)
     let start = Date()
     let result = SearchReplaceEngine.replaceAll(in: text, options: options)
@@ -654,7 +654,8 @@ func testSearchReplaceLargeLiteralInputCompletes() throws {
     }
 
     try expect(replacementCount == 20_000, "Large literal replace should replace every matching line.")
-    try expect(!replaced.contains(" beta "), "Large literal replace should remove original literal matches.")
+    let expected = String(repeating: "alpha BETA gamma\n", count: 20_000) + "end"
+    try expect(replaced == expected, "Large literal replace should change the matches and nothing else.")
     try expect(elapsed < 2.0, "Large literal replace should finish within a practical smoke-test threshold.")
 }
 
@@ -2614,6 +2615,68 @@ func testCopyColumnRangesClampsStaleRanges() throws {
     try expect(copyColumnRanges(stale, from: "abc") == "bc\n\n", "Stale ranges must be clamped, not raise.")
 }
 
+func testReplaceCurrentUsesSurroundingText() throws {
+    func replaceSecond(_ query: String, _ replacement: String, in text: String) -> SearchReplaceResult {
+        SearchReplaceEngine.replaceCurrent(
+            in: text,
+            options: SearchOptions(query: query, replacement: replacement, usesRegex: true),
+            currentMatchIndex: 1
+        )
+    }
+
+    try expect(
+        replaceSecond("foo(?=bar)", "X", in: "foobar foo foobar") == .success(text: "foobar foo Xbar", replacementCount: 1),
+        "Replace should work with a lookahead."
+    )
+    try expect(
+        replaceSecond("(?<=a)(b)", "<$1>", in: "ab b ab") == .success(text: "ab b a<b>", replacementCount: 1),
+        "Replace should work with a lookbehind and a template group."
+    )
+    try expect(
+        SearchReplaceEngine.replacementText(
+            forMatchAt: NSRange(location: 5, length: 9),
+            in: "short",
+            options: SearchOptions(query: "x", replacement: "y")
+        ) == nil,
+        "A stale range must not produce a replacement."
+    )
+}
+
+func testReplaceAllEdgeCases() throws {
+    func replaceAll(_ query: String, _ replacement: String, _ text: String, regex: Bool = false) -> SearchReplaceResult {
+        SearchReplaceEngine.replaceAll(
+            in: text,
+            options: SearchOptions(query: query, replacement: replacement, usesRegex: regex)
+        )
+    }
+
+    try expect(replaceAll("a", "", "aaa") == .success(text: "", replacementCount: 3), "Adjacent matches should all go.")
+    try expect(replaceAll("😀", "é", "x😀y😀") == .success(text: "xéyé", replacementCount: 2), "Emoji should be replaced whole.")
+    try expect(replaceAll("^", "> ", "one", regex: true) == .success(text: "> one", replacementCount: 1), "Empty matches should insert.")
+    try expect(
+        replaceAll("(\\w)(\\d)", "$2$1", "a1 b2\r\nc3", regex: true) == .success(text: "1a 2b\r\n3c", replacementCount: 3),
+        "Templates and CRLF should be preserved."
+    )
+}
+
+func testReplaceAllRefusesProtectedTabs() throws {
+    var image = EditorDocument.scratch(index: 1)
+    image.fileURL = URL(fileURLWithPath: "/tmp/ohbee-missing-\(UUID().uuidString).png")
+    var readOnly = EditorDocument.scratch(index: 2)
+    readOnly.text = "one"
+    readOnly.isReadOnly = true
+
+    for document in [image, readOnly] {
+        let store = EditorStore(documents: [document], sessionStore: NoopSessionStore())
+        store.updateSearchQuery("^")
+        store.updateReplacement("junk")
+        store.setRegexSearchEnabled(true)
+        store.replaceAllMatches()
+        try expect(store.selectedDocument?.text == document.text, "Replace All must not change a protected tab.")
+        try expect(store.selectedDocument?.isDirty == false, "Replace All must not mark a protected tab dirty.")
+    }
+}
+
 let tests: [(String, () throws -> Void)] = [
     ("file size policy classification", testFileSizePolicyClassification),
     ("session text: clean file-backed omits text", testSessionTextForCleanFileBacked),
@@ -2731,7 +2794,10 @@ let tests: [(String, () throws -> Void)] = [
     ("unreadable restored tab reports failure", testUnreadableRestoredTabReportsFailure),
     ("failed open keeps one tab", testFailedOpenKeepsOneTab),
     ("column selection keeps characters whole", testColumnSelectionKeepsCharactersWhole),
-    ("column copy clamps stale ranges", testCopyColumnRangesClampsStaleRanges)
+    ("column copy clamps stale ranges", testCopyColumnRangesClampsStaleRanges),
+    ("replace current uses surrounding text", testReplaceCurrentUsesSurroundingText),
+    ("replace all edge cases", testReplaceAllEdgeCases),
+    ("replace all refuses protected tabs", testReplaceAllRefusesProtectedTabs)
 ]
 
 do {

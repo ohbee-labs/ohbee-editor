@@ -142,8 +142,28 @@ public enum SearchReplaceEngine {
         )
     }
 
-    public static func replacementText(forMatchedText source: String, options: SearchOptions) -> String {
-        replacementText(source: source, options: options)
+    /// The text that replaces the match at `range`, or nil when `range` is not a match. A regex is
+    /// matched against the whole text, not the matched substring alone, because lookarounds, `^`,
+    /// and `\b` depend on what surrounds the match.
+    public static func replacementText(
+        forMatchAt range: NSRange,
+        in text: String,
+        options: SearchOptions
+    ) -> String? {
+        guard NSMaxRange(range) <= (text as NSString).length else { return nil }
+        guard options.usesRegex else { return options.replacement }
+
+        guard let regex = try? regularExpression(for: options),
+              let matches = timedMatches(
+                  regex: regex,
+                  in: text,
+                  range: NSRange(location: 0, length: (text as NSString).length)
+              ),
+              let match = matches.first(where: { $0.range == range }) else {
+            return nil
+        }
+
+        return regex.replacementString(for: match, in: text, offset: 0, template: options.replacement)
     }
 
     public static func replaceCurrent(
@@ -159,10 +179,9 @@ public enum SearchReplaceEngine {
         let index = min(max(currentMatchIndex ?? 0, 0), matches.count - 1)
         let range = matches[index]
         let source = text as NSString
-        let replacement = replacementText(
-            source: source.substring(with: range),
-            options: options
-        )
+        guard let replacement = replacementText(forMatchAt: range, in: text, options: options) else {
+            return .success(text: text, replacementCount: 0)
+        }
 
         return .success(
             text: source.replacingCharacters(in: range, with: replacement),
@@ -190,17 +209,15 @@ public enum SearchReplaceEngine {
                     case let .matches(matches):
                         results = matches
                 }
-                var replaced = text as NSString
-                for match in results.reversed() {
-                        let replacement = regex.replacementString(
-                            for: match,
-                            in: text,
-                            offset: 0,
-                            template: options.replacement
-                        )
-                        replaced = replaced.replacingCharacters(in: match.range, with: replacement) as NSString
+                let replaced = replacing(results.map(\.range), in: text) { index in
+                    regex.replacementString(
+                        for: results[index],
+                        in: text,
+                        offset: 0,
+                        template: options.replacement
+                    )
                 }
-                return .success(text: replaced as String, replacementCount: results.count)
+                return .success(text: replaced, replacementCount: results.count)
             } catch let error as RegexSearchError {
                 return .failure(message: error.localizedDescription)
             } catch {
@@ -213,12 +230,27 @@ public enum SearchReplaceEngine {
             return .success(text: text, replacementCount: 0)
         }
 
-        var result = text as NSString
-        for range in matches.reversed() {
-            result = result.replacingCharacters(in: range, with: options.replacement) as NSString
-        }
+        let replaced = replacing(matches, in: text) { _ in options.replacement }
+        return .success(text: replaced, replacementCount: matches.count)
+    }
 
-        return .success(text: result as String, replacementCount: matches.count)
+    /// Builds the result in one forward pass. Editing the full string once per match copies all of
+    /// it each time, which froze the app on documents with many matches.
+    private static func replacing(
+        _ ranges: [NSRange],
+        in text: String,
+        replacement: (Int) -> String
+    ) -> String {
+        let source = text as NSString
+        let result = NSMutableString(capacity: source.length)
+        var copiedUpTo = 0
+        for (index, range) in ranges.enumerated() {
+            result.append(source.substring(with: NSRange(location: copiedUpTo, length: range.location - copiedUpTo)))
+            result.append(replacement(index))
+            copiedUpTo = NSMaxRange(range)
+        }
+        result.append(source.substring(from: copiedUpTo))
+        return result as String
     }
 
     private static func ranges(
@@ -553,23 +585,5 @@ public enum SearchReplaceEngine {
             return nil
         }
         return results
-    }
-
-    private static func replacementText(source: String, options: SearchOptions) -> String {
-        guard options.usesRegex else {
-            return options.replacement
-        }
-
-        do {
-            let regex = try regularExpression(for: options)
-            let range = NSRange(location: 0, length: (source as NSString).length)
-            return regex.stringByReplacingMatches(
-                in: source,
-                range: range,
-                withTemplate: options.replacement
-            )
-        } catch {
-            return options.replacement
-        }
     }
 }

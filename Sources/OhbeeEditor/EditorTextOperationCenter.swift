@@ -145,8 +145,15 @@ final class EditorTextOperationCenter {
             return
         }
 
-        let source = (textView.string as NSString).substring(with: range)
-        let replacement = SearchReplaceEngine.replacementText(forMatchedText: source, options: store.searchOptions)
+        guard let replacement = SearchReplaceEngine.replacementText(
+            forMatchAt: range,
+            in: textView.string,
+            options: store.searchOptions
+        ) else {
+            store.reportOperationStatus("Replace: this match is no longer available.", tone: .warning)
+            store.requestSearchSelectionAfterEvaluation()
+            return
+        }
         guard replaceText(in: textView, range: range, with: replacement) else {
             store.reportOperationStatus("Replace: could not apply change.", tone: .warning)
             return
