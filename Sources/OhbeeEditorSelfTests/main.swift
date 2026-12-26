@@ -1627,6 +1627,47 @@ func testXMLRejectsEntities() throws {
     }
 }
 
+func testXMLNeverReadsOtherFiles() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let secret = directory.appendingPathComponent("secret.txt")
+    try "SECRET-MARKER".write(to: secret, atomically: true, encoding: .utf8)
+
+    // Each prefix tries to make the scan skip a declaration that the XML parser still sees.
+    let declaration = "<!DOCTYPE r [<!ENTITY x SYSTEM \"\(secret.absoluteString)\">]><r>&x;</r>"
+    for prefix in ["", "<?p <!-- ?>", "<?p <![CDATA[ ?>", "<!-- <? -->", "<!-- a -->\n<?p '?>", "\u{FEFF}"] {
+        for result in [XMLTools.format(prefix + declaration), XMLTools.minify(prefix + declaration)] {
+            guard case let .failure(message) = result else {
+                throw SelfTestError.failed("A document type after \(prefix) should be rejected.")
+            }
+            try expect(!message.contains("SECRET-MARKER"), "Messages must not show other files.")
+        }
+    }
+
+    guard case .success = XMLTools.format("<?p <!DOCTYPE r> ?><r a='>' b=\"/>\"><!--> <!DOCTYPE x> --></r>") else {
+        throw SelfTestError.failed("Declarations inside processing instructions and comments are only text.")
+    }
+}
+
+func testXMLNestingLimit() throws {
+    func nested(_ depth: Int) -> String {
+        String(repeating: "<a b='/'>", count: depth) + "<c/>" + String(repeating: "</a>", count: depth)
+    }
+
+    guard case .success = XMLTools.format(nested(500)) else {
+        throw SelfTestError.failed("Ordinary nesting should format.")
+    }
+    guard case let .failure(message) = XMLTools.format(nested(100_000)) else {
+        throw SelfTestError.failed("Extreme nesting should be refused.")
+    }
+    try expect(message.contains("512 levels"), "The refusal should say why.")
+
+    let siblings = "<r>" + String(repeating: "<a/><b></b>", count: 20_000) + "</r>"
+    guard case .success = XMLTools.minify(siblings) else {
+        throw SelfTestError.failed("Many siblings are not deep nesting.")
+    }
+}
+
 func testImageFileSizeLimits() throws {
     try expect(
         LargeFilePolicy.maximumImageByteLimit(forExtension: "svg") == 10 * 1_048_576,
@@ -2919,6 +2960,8 @@ let tests: [(String, () throws -> Void)] = [
     ("XML invalid reports error", testXMLInvalidReportsError),
     ("XML empty input fails", testXMLEmptyInput),
     ("XML entities rejected", testXMLRejectsEntities),
+    ("XML never reads other files", testXMLNeverReadsOtherFiles),
+    ("XML nesting limit", testXMLNestingLimit),
     ("image file size limits", testImageFileSizeLimits),
     ("word frequency top words", testWordFrequencyTopWords),
     ("word frequency empty input", testWordFrequencyEmptyInput),
