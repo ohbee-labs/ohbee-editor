@@ -28,9 +28,12 @@ final class EditorTextOperationCenter {
         store: EditorStore,
         transform: (String) -> TextTransformResult
     ) {
+        // The store reports why a tab without usable text, or a read-only file, cannot change.
         guard
-            let textView = activeTextView(for: store),
-            let document = store.selectedDocument
+            let document = store.selectedDocument,
+            document.textUnavailableReason == nil,
+            !document.isReadOnly,
+            let textView = activeTextView(for: store)
         else {
             store.applyTransform(named: name, transform: transform)
             return
@@ -65,7 +68,10 @@ final class EditorTextOperationCenter {
         store: EditorStore,
         inspector: (String) -> (message: String, tone: StatusMessageTone)
     ) {
-        guard let textView = activeTextView(for: store) else {
+        guard
+            store.selectedDocument?.textUnavailableReason == nil,
+            let textView = activeTextView(for: store)
+        else {
             store.inspectSelectedText(named: name, inspector: inspector)
             return
         }

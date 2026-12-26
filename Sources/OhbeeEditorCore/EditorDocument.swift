@@ -1,5 +1,14 @@
 import Foundation
 
+/// Whether `EditorDocument.text` really holds the content of the backing file.
+public enum DocumentLoadState: Equatable {
+    case loaded
+    /// The file is being read; `text` is an empty placeholder.
+    case loading
+    /// The file could not be read; `text` is an empty placeholder.
+    case failed
+}
+
 public struct EditorDocument: Identifiable, Codable, Equatable {
     public let id: UUID
     public var title: String
@@ -30,11 +39,36 @@ public struct EditorDocument: Identifiable, Codable, Equatable {
     /// Runtime-only so older sessions decode without migration ceremony.
     public var requiresFileAuthorization: Bool = false
 
+    /// Runtime-only. A buffer that is not `.loaded` must never be edited or written to disk.
+    public var loadState: DocumentLoadState = .loaded
+
     public static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "bmp", "svg"]
 
     public var isImageFile: Bool {
         guard let ext = fileURL?.pathExtension.lowercased() else { return false }
         return Self.imageExtensions.contains(ext)
+    }
+
+    /// Why this tab has no usable text, or nil when `text` is the real content. Editing, saving,
+    /// and text tools all check this, so a placeholder is never mistaken for an empty document.
+    public var textUnavailableReason: String? {
+        if isImageFile {
+            return "images are view-only."
+        }
+
+        switch loadState {
+        case .loaded:
+            return nil
+        case .loading:
+            return "the file is still loading."
+        case .failed:
+            if requiresFileAuthorization {
+                return "file access must be restored first."
+            }
+            return isMissingFile
+                ? "the original file was moved or deleted."
+                : "the file could not be read."
+        }
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -94,7 +128,8 @@ public struct EditorDocument: Identifiable, Codable, Equatable {
         )
     }
 
-    // Runtime file classifications are intentionally excluded from document identity.
+    // Runtime file classifications are intentionally excluded from document identity. The load
+    // state is included because it decides whether `text` is real content.
     public static func == (lhs: EditorDocument, rhs: EditorDocument) -> Bool {
         lhs.id == rhs.id &&
         lhs.title == rhs.title &&
@@ -106,6 +141,7 @@ public struct EditorDocument: Identifiable, Codable, Equatable {
         lhs.updatedAt == rhs.updatedAt &&
         lhs.language == rhs.language &&
         lhs.sessionTextFileName == rhs.sessionTextFileName &&
-        lhs.securityScopedBookmark == rhs.securityScopedBookmark
+        lhs.securityScopedBookmark == rhs.securityScopedBookmark &&
+        lhs.loadState == rhs.loadState
     }
 }

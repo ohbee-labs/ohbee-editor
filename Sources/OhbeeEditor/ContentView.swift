@@ -351,6 +351,7 @@ struct ContentView: View {
                     currentSearchMatchIndex: store.currentMatchIndex,
                     searchMatchRanges: store.searchMatchRanges,
                     onSaveAs: saveAs,
+                    onRecover: { recoverText(for: document) },
                     onFileDrop: { urls in
                         for url in urls {
                             store.openDocument(from: url)
@@ -756,6 +757,12 @@ struct ContentView: View {
             return
         }
         if document.isMissingFile {
+            // The file may be back, for example after its volume was mounted again.
+            if let fileURL = document.fileURL, FileManager.default.fileExists(atPath: fileURL.path) {
+                store.selectDocument(document.id)
+                store.retryLoadingDocument(document.id)
+                return
+            }
             if MissingFileWarning.confirmRemoval(document) {
                 store.discardMissingDocument(document.id)
             }
@@ -763,6 +770,14 @@ struct ContentView: View {
         }
 
         store.selectDocument(document.id)
+    }
+
+    private func recoverText(for document: EditorDocument) {
+        if document.requiresFileAuthorization {
+            requestFileAuthorization(for: document)
+        } else {
+            store.retryLoadingDocument(document.id)
+        }
     }
 
     private func requestFileAuthorization(for document: EditorDocument) {
@@ -812,6 +827,7 @@ private struct ScratchEditorView: View {
     let currentSearchMatchIndex: Int?
     let searchMatchRanges: [NSRange]
     let onSaveAs: () -> Bool
+    let onRecover: () -> Void
     let onFileDrop: ([URL]) -> Void
     @AppStorage("ohbee.lineNumbers") private var showLineNumbers = true
     @AppStorage("ohbee.wordWrap") private var wordWrap = true
@@ -846,6 +862,8 @@ private struct ScratchEditorView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                loadStatus
+
                 Spacer()
             }
             .padding(.horizontal, 14)
@@ -860,7 +878,7 @@ private struct ScratchEditorView: View {
                 showLineNumbers: showLineNumbers,
                 wordWrap: wordWrap,
                 isLargeFile: document.isLargeFile,
-                isReadOnly: document.isReadOnly,
+                isReadOnly: document.isReadOnly || document.textUnavailableReason != nil,
                 fontSize: CGFloat(fontSize),
                 searchOptions: searchOptions,
                 currentSearchMatchIndex: currentSearchMatchIndex,
@@ -872,6 +890,25 @@ private struct ScratchEditorView: View {
                 .onAppear {
                     activateAppWindow()
                 }
+        }
+    }
+
+    @ViewBuilder
+    private var loadStatus: some View {
+        switch document.loadState {
+        case .loaded:
+            EmptyView()
+        case .loading:
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel("Loading \(document.title)")
+        case .failed:
+            Label(document.isMissingFile ? "Original file is missing" : "This file could not be read", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+
+            Button(document.requiresFileAuthorization ? "Restore Access…" : "Try Again", action: onRecover)
+                .controlSize(.small)
         }
     }
 }

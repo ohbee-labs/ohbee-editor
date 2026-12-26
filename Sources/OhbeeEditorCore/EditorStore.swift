@@ -153,6 +153,8 @@ public final class EditorStore: ObservableObject {
         // Flag file-backed tabs whose backing file no longer exists. Synchronous and cheap
         // (a stat per document) so missing tabs render marked immediately, with no flash.
         markMissingBackingFiles()
+        // Flag tabs that still need their text before anything can edit or save them.
+        markDocumentsAwaitingText()
 
         // Restore text for file-backed documents whose text was not persisted in the session.
         // Deferred so init completes before async work begins.
@@ -191,7 +193,7 @@ public final class EditorStore: ObservableObject {
             return false
         }
 
-        return !selectedDocument.isImageFile
+        return selectedDocument.textUnavailableReason == nil
     }
 
     public var selectedDocumentSupportsJSONTools: Bool {
@@ -242,6 +244,11 @@ public final class EditorStore: ObservableObject {
         guard let base = documents.first(where: { $0.id == baseID }),
               let changed = documents.first(where: { $0.id == changedID }) else {
             setStatus("Could not find documents to compare.", tone: .warning)
+            return
+        }
+
+        guard base.textUnavailableReason == nil, changed.textUnavailableReason == nil else {
+            setStatus("Cannot compare tabs whose text is not available.", tone: .warning)
             return
         }
 
@@ -474,6 +481,12 @@ public final class EditorStore: ObservableObject {
             return
         }
 
+        // Text typed into a placeholder would be replaced by the file content when it arrives,
+        // or saved over a file that was never shown.
+        guard documents[index].textUnavailableReason == nil else {
+            return
+        }
+
         guard documents[index].text != text else {
             return
         }
@@ -481,10 +494,6 @@ public final class EditorStore: ObservableObject {
         var document = documents[index]
         document.text = text
         document.isDirty = true
-        // The user has typed real content into this buffer. Even if the backing file was
-        // deleted, this tab now holds content worth keeping, so it follows the normal
-        // unsaved-changes flow instead of the missing-file removal flow.
-        document.isMissingFile = false
         document.updatedAt = Date()
         documents[index] = document
         refreshCurrentMatch()
@@ -500,7 +509,11 @@ public final class EditorStore: ObservableObject {
             selectedDocumentID = existing.id
             currentMatchIndex = nil
             scheduleSearchEvaluation(resetCurrentIndex: true)
-            setStatus("Switched to \(existing.title).")
+            if existing.loadState == .failed, !existing.requiresFileAuthorization {
+                retryLoadingDocument(existing.id)
+            } else {
+                setStatus("Switched to \(existing.title).")
+            }
             return
         }
 
@@ -579,43 +592,114 @@ public final class EditorStore: ObservableObject {
             setStatus("Opening \(fileURL.lastPathComponent)...")
         }
 
-        let docID = placeholder.id
+        loadText(for: placeholder.id, from: fileURL) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                if isLargeFile {
+                    self.setStatus(
+                        "Opened \(fileURL.lastPathComponent). " +
+                        "Large-file mode: syntax highlighting and line numbers are disabled.",
+                        tone: .warning
+                    )
+                } else {
+                    self.setStatus("Opened \(fileURL.lastPathComponent).")
+                }
+                self.saveSession()
+                self.addRecentFile(fileURL)
+            case let .failure(error):
+                self.removeUnopenedDocument(placeholder.id)
+                // If the file no longer exists, clean it from recents
+                if !FileManager.default.fileExists(atPath: fileURL.path) {
+                    self.removeRecentFile(fileURL)
+                }
+                self.setStatus("Could not open file: \(error.localizedDescription)", tone: .warning)
+            }
+        }
+    }
+
+    /// Reads a tab's backing file on a background queue and delivers the text on the main thread.
+    /// The tab stays `.loading`, which blocks editing and saving, until the result arrives.
+    /// A result that no longer matches the tab (closed, or relinked to another file) is dropped.
+    /// Every attempt looks at the file again, because it may have been restored, replaced, or have
+    /// grown since the tab was last read.
+    private func loadText(
+        for id: EditorDocument.ID,
+        from fileURL: URL,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        guard let index = documents.firstIndex(where: { $0.id == id }) else { return }
         beginFileOperation(at: fileURL)
+        let sizeCategory = LargeFilePolicy.classify(byteCount: EditorFileIO.byteCount(of: fileURL) ?? 0)
+        documents[index].loadState = .loading
+        documents[index].isLargeFile = sizeCategory != .normal
+        documents[index].isReadOnly = FileManager.default.fileExists(atPath: fileURL.path)
+            && !FileManager.default.isWritableFile(atPath: fileURL.path)
+
+        let fileIO = fileIO
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Result { try EditorFileIO().readText(from: fileURL) }
+            let result = Result { () throws -> String in
+                guard sizeCategory != .tooLarge else {
+                    throw EditorFileError.tooLarge(maximumByteCount: LargeFilePolicy.maximumByteLimit)
+                }
+                return try fileIO.readText(from: fileURL)
+            }
             DispatchQueue.main.async {
                 guard let self else { return }
                 defer { self.endFileOperation(at: fileURL) }
+                guard let index = self.documents.firstIndex(where: { $0.id == id }),
+                      self.documents[index].loadState == .loading,
+                      self.documents[index].fileURL == fileURL else { return }
+
                 switch result {
                 case let .success(text):
-                    guard let idx = self.documents.firstIndex(where: { $0.id == docID }) else { return }
-                    self.documents[idx].text = text
-                    self.documents[idx].updatedAt = Date()
-                    self.scheduleSearchEvaluation(resetCurrentIndex: true)
-                    if isLargeFile {
-                        self.setStatus(
-                            "Opened \(fileURL.lastPathComponent). " +
-                            "Large-file mode: syntax highlighting and line numbers are disabled.",
-                            tone: .warning
-                        )
-                    } else {
-                        self.setStatus("Opened \(fileURL.lastPathComponent).")
+                    var document = self.documents[index]
+                    document.text = text
+                    document.loadState = .loaded
+                    document.isMissingFile = false
+                    document.updatedAt = Date()
+                    self.documents[index] = document
+                    if self.selectedDocumentID == id {
+                        self.scheduleSearchEvaluation(resetCurrentIndex: true)
                     }
-                    self.saveSession()
-                    self.addRecentFile(fileURL)
+                    completion(.success(()))
                 case let .failure(error):
-                    self.documents.removeAll { $0.id == docID }
-                    self.reconcileSecurityScopedAccess()
-                    if self.selectedDocumentID == docID {
-                        self.selectedDocumentID = self.documents.last?.id
-                    }
-                    // If the file no longer exists, clean it from recents
-                    if !FileManager.default.fileExists(atPath: fileURL.path) {
-                        self.removeRecentFile(fileURL)
-                    }
-                    self.setStatus("Could not open file: \(error.localizedDescription)", tone: .warning)
+                    self.documents[index].loadState = .failed
+                    self.documents[index].isMissingFile = !self.documents[index].requiresFileAuthorization
+                        && !FileManager.default.fileExists(atPath: fileURL.path)
+                    completion(.failure(error))
                 }
             }
+        }
+    }
+
+    /// Tries again to read a tab whose file could not be read.
+    public func retryLoadingDocument(_ id: EditorDocument.ID) {
+        guard let document = documents.first(where: { $0.id == id }),
+              document.loadState == .failed,
+              let fileURL = document.fileURL else { return }
+
+        setStatus("Opening \(document.title)...")
+        loadText(for: id, from: fileURL) { [weak self] result in
+            switch result {
+            case .success:
+                self?.setStatus("Opened \(fileURL.lastPathComponent).")
+            case let .failure(error):
+                self?.setStatus("Could not read file: \(error.localizedDescription)", tone: .warning)
+            }
+        }
+    }
+
+    /// Drops the placeholder of a file that could not be opened. The window always keeps a tab.
+    private func removeUnopenedDocument(_ id: EditorDocument.ID) {
+        documents.removeAll { $0.id == id }
+        if documents.isEmpty {
+            documents = [EditorDocument.scratch(index: 1)]
+        }
+        reconcileSecurityScopedAccess()
+        if selectedDocument == nil {
+            selectedDocumentID = documents.last?.id
+            scheduleSearchEvaluation(resetCurrentIndex: true)
         }
     }
 
@@ -721,10 +805,10 @@ public final class EditorStore: ObservableObject {
             return false
         }
 
-        // Image tabs are view-only and carry no text, so writing the buffer would replace the
-        // picture with an empty file, whether the target is the original or a new path.
-        guard !documents[index].isImageFile else {
-            setStatus("Images are view-only: \(documents[index].title) was not changed.", tone: .warning)
+        // An image tab, or a file that is still loading or could not be read, has only an empty
+        // placeholder buffer. Writing it would leave a 0-byte file at the original or new path.
+        if let reason = documents[index].textUnavailableReason {
+            setStatus("Cannot save \(documents[index].title): \(reason)", tone: .warning)
             return false
         }
 
@@ -794,7 +878,7 @@ public final class EditorStore: ObservableObject {
                 continue
             }
 
-            guard !documents[index].isReadOnly, !documents[index].isImageFile else {
+            guard !documents[index].isReadOnly, documents[index].textUnavailableReason == nil else {
                 skippedReadOnlyCount += 1
                 continue
             }
@@ -847,8 +931,14 @@ public final class EditorStore: ObservableObject {
             return
         }
 
-        guard !documents[index].isImageFile else { return }
-        guard !documents[index].isReadOnly else { return }
+        if let reason = documents[index].textUnavailableReason {
+            setStatus("\(name): \(reason)", tone: .warning)
+            return
+        }
+        guard !documents[index].isReadOnly else {
+            setStatus("\(name): this file is read-only. Use Save As to edit a copy.", tone: .warning)
+            return
+        }
 
         // Fallback path used when no NSTextView is registered (no focused editor surface, or a
         // document that is not on screen). Selection-aware transforms and native undo live in
@@ -877,6 +967,11 @@ public final class EditorStore: ObservableObject {
 
     public func inspectSelectedText(named name: String, inspector: (String) -> (message: String, tone: StatusMessageTone)) {
         guard let selectedDocument else {
+            return
+        }
+
+        if let reason = selectedDocument.textUnavailableReason {
+            setStatus("\(name): \(reason)", tone: .warning)
             return
         }
 
@@ -1473,31 +1568,36 @@ public final class EditorStore: ObservableObject {
         }
     }
 
-    /// After session restore, file-backed documents whose text was not persisted
-    /// have text == "". Reload them from disk asynchronously.
+    /// Clean file-backed tabs are stored without text. Until the file has been read again their
+    /// buffer is a placeholder, so mark them before the first event can reach Save. A missing file
+    /// counts too: it may come back, for example when its volume is mounted again.
+    private func markDocumentsAwaitingText() {
+        for index in documents.indices where needsTextFromDisk(documents[index]) {
+            let document = documents[index]
+            documents[index].loadState = document.requiresFileAuthorization || document.isMissingFile
+                ? .failed
+                : .loading
+        }
+    }
+
+    private func needsTextFromDisk(_ document: EditorDocument) -> Bool {
+        document.fileURL != nil
+            && !document.isDirty
+            && document.text.isEmpty
+            && !document.isImageFile
+    }
+
+    /// Reads the text of every tab flagged by `markDocumentsAwaitingText`.
     private func reloadFileBackedDocumentsIfNeeded() {
-        for doc in documents {
-            guard let fileURL = doc.fileURL, !doc.isDirty, doc.text.isEmpty, !doc.requiresFileAuthorization else { continue }
-            guard !doc.isImageFile else { continue }
-            guard FileManager.default.fileExists(atPath: fileURL.path) else { continue }
+        for document in documents where document.loadState == .loading && needsTextFromDisk(document) {
+            guard let fileURL = document.fileURL else { continue }
 
-            let docID = doc.id
-            let fileSize = EditorFileIO.byteCount(of: fileURL) ?? 0
-            let isLargeFile = LargeFilePolicy.classify(byteCount: fileSize) != .normal
-            let isReadOnly = !FileManager.default.isWritableFile(atPath: fileURL.path)
-
-            beginFileOperation(at: fileURL)
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let text = try? EditorFileIO().readText(from: fileURL)
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    defer { self.endFileOperation(at: fileURL) }
-                    guard let text,
-                          let idx = self.documents.firstIndex(where: { $0.id == docID }) else { return }
-                    self.documents[idx].text = text
-                    self.documents[idx].isLargeFile = isLargeFile
-                    self.documents[idx].isReadOnly = isReadOnly
-                }
+            loadText(for: document.id, from: fileURL) { [weak self] result in
+                guard case let .failure(error) = result else { return }
+                self?.setStatus(
+                    "Could not read \(fileURL.lastPathComponent): \(error.localizedDescription)",
+                    tone: .warning
+                )
             }
         }
     }
@@ -1506,23 +1606,17 @@ public final class EditorStore: ObservableObject {
         guard let document = documents.first(where: { $0.id == id }),
               let fileURL = document.fileURL,
               !document.isImageFile else { return }
-        beginFileOperation(at: fileURL)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Result { try EditorFileIO().readText(from: fileURL) }
-            DispatchQueue.main.async {
-                guard let self else { return }
-                defer { self.endFileOperation(at: fileURL) }
-                guard let index = self.documents.firstIndex(where: { $0.id == id }) else { return }
-                switch result {
-                case let .success(text):
-                    self.documents[index].text = text
-                    self.documents[index].updatedAt = Date()
-                    self.scheduleSearchEvaluation(resetCurrentIndex: true)
-                    self.setStatus("Access restored for \(fileURL.lastPathComponent).")
-                case let .failure(error):
+
+        loadText(for: id, from: fileURL) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                self.setStatus("Access restored for \(fileURL.lastPathComponent).")
+            case let .failure(error):
+                if let index = self.documents.firstIndex(where: { $0.id == id }) {
                     self.documents[index].requiresFileAuthorization = true
-                    self.setStatus("Could not read file: \(error.localizedDescription)", tone: .warning)
                 }
+                self.setStatus("Could not read file: \(error.localizedDescription)", tone: .warning)
             }
         }
     }

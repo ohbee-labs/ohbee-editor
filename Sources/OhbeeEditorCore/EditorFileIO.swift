@@ -14,11 +14,14 @@ public struct EditorFileMetadata: Equatable {
 
 public enum EditorFileError: LocalizedError {
     case unreadableText
+    case tooLarge(maximumByteCount: Int)
 
     public var errorDescription: String? {
         switch self {
         case .unreadableText:
             return "The selected file could not be read as text."
+        case let .tooLarge(maximumByteCount):
+            return "The file is larger than the \(maximumByteCount / 1_048_576) MB limit."
         }
     }
 }

@@ -2354,28 +2354,57 @@ func testDiscardMissingDocument() throws {
     try expect(soloStore.selectedDocument != nil, "There should always be a selected document.")
 }
 
-func testEditingMissingDocumentClearsFlag() throws {
-    let now = Date()
-    let missing = EditorDocument(
-        id: UUID(),
-        title: "gone.txt",
-        text: "",
-        fileURL: URL(fileURLWithPath: "/tmp/ohbee-missing-\(UUID().uuidString).txt"),
-        isScratch: false,
-        isDirty: false,
-        createdAt: now,
-        updatedAt: now
-    )
-    let store = EditorStore(
-        documents: [missing],
-        selectedDocumentID: missing.id,
-        sessionStore: NoopSessionStore()
-    )
-    try expect(store.documents.first?.isMissingFile == true, "Setup: missing tab should be flagged.")
+func testMissingDocumentIsProtectedAndRecovers() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("notes.txt")
+    let store = EditorStore(documents: [cleanFileBackedDocument(at: fileURL)], sessionStore: NoopSessionStore())
+    let id = try unwrap(store.selectedDocumentID, "The missing tab should be selected.")
+    try expect(store.selectedDocument?.isMissingFile == true, "The tab should be flagged as missing.")
 
-    store.textBinding(for: missing.id).wrappedValue = "typed content"
-    try expect(store.documents.first?.isMissingFile == false, "Editing a missing-file tab should clear the missing flag.")
-    try expect(store.documents.first?.isDirty == true, "Editing should mark the tab dirty so it follows the unsaved-changes flow.")
+    // The file comes back, as when its volume is mounted again.
+    try "content on disk".write(to: fileURL, atomically: true, encoding: .utf8)
+    store.textBinding(for: id).wrappedValue = "typed into a blank tab"
+    try expect(!store.saveSelectedDocument(), "A tab that never showed its file must not be saveable.")
+    let bytesOnDisk = try String(contentsOf: fileURL, encoding: .utf8)
+    try expect(bytesOnDisk == "content on disk", "The returned file must be untouched.")
+
+    store.openDocument(from: fileURL)
+    try waitUntil("returned file load") { store.selectedDocument?.text == "content on disk" }
+    try expect(store.documents.count == 1, "Reopening should reuse the existing tab.")
+    try expect(store.selectedDocument?.isMissingFile == false, "A returned file is no longer missing.")
+    try expect(store.canSaveSelectedDocument, "A recovered tab should be saveable.")
+}
+
+func testRetryRefreshesReadOnlyState() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("notes.txt")
+    try "locked".write(to: fileURL, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fileURL.path)
+
+    let store = EditorStore(documents: [cleanFileBackedDocument(at: fileURL)], sessionStore: NoopSessionStore())
+    try waitUntil("unreadable load") { store.selectedDocument?.loadState == .failed }
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fileURL.path)
+    store.retryLoadingDocument(try unwrap(store.selectedDocumentID, "Tab should stay open."))
+    try waitUntil("retried load") { store.selectedDocument?.text == "locked" }
+    try expect(store.selectedDocument?.isReadOnly == false, "Try Again should notice the file is writable now.")
+}
+
+func testRestoreRejectsOversizedFile() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    // Sparse file: large on paper, no disk space or read time needed.
+    let fileURL = directory.appendingPathComponent("grown.log")
+    try Data().write(to: fileURL)
+    let handle = try FileHandle(forWritingTo: fileURL)
+    try handle.truncate(atOffset: UInt64(LargeFilePolicy.maximumByteLimit + 1))
+    try handle.close()
+
+    let store = EditorStore(documents: [cleanFileBackedDocument(at: fileURL)], sessionStore: NoopSessionStore())
+    try waitUntil("oversized load") { store.selectedDocument?.loadState == .failed }
+    try expect(store.selectedDocument?.text.isEmpty == true, "A file over the limit must not be loaded on restore.")
+    try expect(store.statusMessage?.contains("100 MB") == true, "The size limit should be explained.")
 }
 
 func testDuplicateRecentFileRecordsDoNotCrashLaunch() throws {
@@ -2462,6 +2491,106 @@ func testSaveAllSkipsDirtyImageTab() throws {
     try expect(bytesAfterSaveAll == imageBytes, "Save All must leave the image bytes untouched.")
 }
 
+/// Runs the main run loop until `condition` holds, so asynchronous file loads can finish.
+func waitUntil(_ message: String, timeout: TimeInterval = 10, _ condition: () -> Bool) throws {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() {
+        try expect(Date() < deadline, "Timed out: \(message)")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+}
+
+func cleanFileBackedDocument(at fileURL: URL) -> EditorDocument {
+    var document = EditorDocument.scratch(index: 1)
+    document.title = fileURL.lastPathComponent
+    document.fileURL = fileURL
+    document.isScratch = false
+    return document
+}
+
+func testLoadingDocumentCannotBeSavedOrEdited() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("notes.txt")
+    try "original content".write(to: fileURL, atomically: true, encoding: .utf8)
+
+    // The main thread does not return to the run loop here, so the load cannot finish yet.
+    let store = EditorStore(documents: [EditorDocument.scratch(index: 1)], sessionStore: NoopSessionStore())
+    store.openDocument(from: fileURL)
+    let id = try unwrap(store.selectedDocumentID, "Opened tab should be selected.")
+    try expect(store.selectedDocument?.loadState == .loading, "A new file tab should start as loading.")
+    try expect(!store.canSaveSelectedDocument, "Save should be disabled while loading.")
+    try expect(!store.saveSelectedDocument(), "Saving a loading tab must be refused.")
+    let copyURL = directory.appendingPathComponent("copy.txt")
+    try expect(!store.saveSelectedDocument(to: copyURL), "Save As from a loading tab must be refused.")
+    try expect(!FileManager.default.fileExists(atPath: copyURL.path), "Save As must not write an empty copy.")
+    store.textBinding(for: id).wrappedValue = "typed too early"
+    store.applyTransform(named: "Test") { _ in .success(text: "transformed", summary: "") }
+    try expect(store.selectedDocument?.isDirty == false, "A placeholder must not accept edits.")
+    let bytesOnDisk = try String(contentsOf: fileURL, encoding: .utf8)
+    try expect(bytesOnDisk == "original content", "The file must be untouched while loading.")
+
+    try waitUntil("file load") { store.selectedDocument?.loadState == .loaded }
+    try expect(store.selectedDocument?.text == "original content", "The file text should arrive.")
+    store.textBinding(for: id).wrappedValue = "edited"
+    try expect(store.saveSelectedDocument(), "A loaded tab should be saveable.")
+    let savedText = try String(contentsOf: fileURL, encoding: .utf8)
+    try expect(savedText == "edited", "Saving should write the edited text.")
+    store.clearRecentFiles()
+}
+
+func testRestoredTabIsProtectedUntilLoaded() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("notes.txt")
+    try "restored content".write(to: fileURL, atomically: true, encoding: .utf8)
+
+    let store = EditorStore(documents: [cleanFileBackedDocument(at: fileURL)], sessionStore: NoopSessionStore())
+    try expect(store.selectedDocument?.loadState == .loading, "A restored clean tab should wait for its text.")
+    try expect(!store.saveSelectedDocument(), "Saving right after launch must be refused.")
+    let bytesOnDisk = try String(contentsOf: fileURL, encoding: .utf8)
+    try expect(bytesOnDisk == "restored content", "The file must be untouched.")
+    try waitUntil("restored load") { store.selectedDocument?.text == "restored content" }
+    try expect(store.selectedDocument?.isDirty == false, "Restoring text must not mark the tab dirty.")
+}
+
+func testUnreadableRestoredTabReportsFailure() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    // A directory at the file's path cannot be read as text on any system.
+    let fileURL = directory.appendingPathComponent("notes.txt")
+    try FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: false)
+
+    let store = EditorStore(documents: [cleanFileBackedDocument(at: fileURL)], sessionStore: NoopSessionStore())
+    try waitUntil("failed load") { store.selectedDocument?.loadState == .failed }
+    try expect(store.statusMessageTone == .warning, "An unreadable file must be reported.")
+    try expect(!store.canSaveSelectedDocument, "An unreadable tab must not be saveable.")
+
+    try FileManager.default.removeItem(at: fileURL)
+    try "readable again".write(to: fileURL, atomically: true, encoding: .utf8)
+    store.retryLoadingDocument(try unwrap(store.selectedDocumentID, "Tab should stay open."))
+    try waitUntil("retried load") { store.selectedDocument?.text == "readable again" }
+    try expect(store.canSaveSelectedDocument, "A recovered tab should be saveable.")
+}
+
+func testFailedOpenKeepsOneTab() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = EditorStore(documents: [EditorDocument.scratch(index: 1)], sessionStore: NoopSessionStore())
+    let noteID = try unwrap(store.selectedDocumentID, "A note should be selected.")
+    store.openDocument(from: directory)
+    store.closeDocument(noteID)
+    try waitUntil("failed open") { store.statusMessage?.hasPrefix("Could not open file") == true }
+    try expect(store.documents.count == 1, "The window should always keep one tab.")
+    try expect(store.selectedDocument?.isScratch == true, "The remaining tab should be a usable note.")
+    store.clearRecentFiles()
+}
+
+func unwrap<T>(_ value: T?, _ message: String) throws -> T {
+    guard let value else { throw SelfTestError.failed(message) }
+    return value
+}
+
 let tests: [(String, () throws -> Void)] = [
     ("file size policy classification", testFileSizePolicyClassification),
     ("session text: clean file-backed omits text", testSessionTextForCleanFileBacked),
@@ -2476,7 +2605,9 @@ let tests: [(String, () throws -> Void)] = [
     ("missing backing file detected on init", testMissingBackingFileDetectedOnInit),
     ("dirty file-backed not flagged when file missing", testDirtyFileBackedNotFlaggedWhenFileMissing),
     ("discard missing document", testDiscardMissingDocument),
-    ("editing missing document clears flag", testEditingMissingDocumentClearsFlag),
+    ("missing document is protected and recovers", testMissingDocumentIsProtectedAndRecovers),
+    ("retry refreshes read-only state", testRetryRefreshesReadOnlyState),
+    ("restore rejects oversized file", testRestoreRejectsOversizedFile),
     ("duplicate recent file records do not crash launch", testDuplicateRecentFileRecordsDoNotCrashLaunch),
     ("save and load session", testSaveAndLoadSession),
     ("missing session returns nil", testMissingSessionReturnsNil),
@@ -2571,7 +2702,11 @@ let tests: [(String, () throws -> Void)] = [
     ("save as clears authorization requirement", testSaveAsClearsAuthorizationRequirement),
     ("save all skips unauthorized tabs", testSaveAllSkipsUnauthorizedDocuments),
     ("saving an image tab never writes the file", testSavingImageTabNeverWritesFile),
-    ("save all skips a dirty image tab", testSaveAllSkipsDirtyImageTab)
+    ("save all skips a dirty image tab", testSaveAllSkipsDirtyImageTab),
+    ("loading document cannot be saved or edited", testLoadingDocumentCannotBeSavedOrEdited),
+    ("restored tab is protected until loaded", testRestoredTabIsProtectedUntilLoaded),
+    ("unreadable restored tab reports failure", testUnreadableRestoredTabReportsFailure),
+    ("failed open keeps one tab", testFailedOpenKeepsOneTab)
 ]
 
 do {

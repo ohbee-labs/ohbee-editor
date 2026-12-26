@@ -24,9 +24,9 @@ struct EditorFileCommands {
 
     @discardableResult
     func save() -> Bool {
-        // An image tab has nothing to write. The store refuses it with a status message, and
-        // falling through to a Save As panel would only offer the same refusal twice.
-        if store.selectedDocument?.isImageFile == true {
+        // An image, or a file that is still loading or unreadable, has nothing to write. The store
+        // refuses it with a status message; a Save As panel would only lead to the same refusal.
+        if !store.canSaveSelectedDocument {
             return store.saveSelectedDocument()
         }
 
@@ -43,7 +43,7 @@ struct EditorFileCommands {
             return false
         }
 
-        if document.isImageFile {
+        if !store.canSaveSelectedDocument {
             return store.saveSelectedDocument()
         }
 
