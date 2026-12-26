@@ -46,7 +46,7 @@ struct HighlightedTextEditor: NSViewRepresentable {
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
         textView.allowsUndo = true
-        let editorFont = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        let editorFont = EditorFont.monospaced(ofSize: fontSize, weight: .regular)
         textView.font = editorFont
         textView.applyEditorParagraphStyle(for: editorFont)
         textView.textColor = .textColor
@@ -141,7 +141,7 @@ struct HighlightedTextEditor: NSViewRepresentable {
         }
 
         if fontSizeChanged {
-            let newFont = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+            let newFont = EditorFont.monospaced(ofSize: fontSize, weight: .regular)
             textView.font = newFont
             textView.applyEditorParagraphStyle(for: newFont)
             context.coordinator.applyHighlighting(to: textView)
@@ -209,7 +209,7 @@ struct HighlightedTextEditor: NSViewRepresentable {
             pendingHighlight?.cancel()
             pendingHighlight = nil
             guard !isLargeFile else {
-                let font = textView.font ?? .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+                let font = textView.font ?? EditorFont.monospaced(ofSize: fontSize, weight: .regular)
                 textView.applyEditorParagraphStyle(for: font)
                 textView.typingAttributes = textView.defaultEditorTypingAttributes(for: font)
                 applySearchHighlights(to: textView)
@@ -717,7 +717,7 @@ private final class SimpleSyntaxHighlighter {
 
         let text = textView.string
         let fullRange = NSRange(location: 0, length: (text as NSString).length)
-        let font = textView.font ?? .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        let font = textView.font ?? EditorFont.monospaced(ofSize: NSFont.systemFontSize, weight: .regular)
         let defaultAttributes = textView.defaultEditorTypingAttributes(for: font)
 
         if visibleOnlyWhenLarge && text.count > visibleOnlyThreshold {
@@ -1285,7 +1285,7 @@ private final class SimpleSyntaxHighlighter {
         do {
             let regex = try NSRegularExpression(pattern: pattern, options: options)
             let range = NSRange(location: 0, length: (text as NSString).length)
-            let font = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .bold)
+            let font = EditorFont.monospaced(ofSize: NSFont.systemFontSize, weight: .bold)
             for match in regex.matches(in: text, range: range) {
                 guard !overlaps(match.range, excludedRanges) else {
                     continue

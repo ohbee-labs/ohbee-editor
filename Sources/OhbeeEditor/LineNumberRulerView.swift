@@ -138,7 +138,7 @@ final class LineNumberRulerView: NSRulerView {
     private func gutterWidth(for lineCount: Int) -> CGFloat {
         let digits = max(1, String(lineCount).count)
         let fontSize = max(NSFont.systemFontSize - 2, 10)
-        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        let font = EditorFont.monospaced(ofSize: fontSize, weight: .regular)
         let charWidth = ("0" as NSString).size(withAttributes: [.font: font]).width
         return max(36, CGFloat(digits) * charWidth + 14)
     }
@@ -154,13 +154,13 @@ final class LineNumberRulerView: NSRulerView {
         NSRect(x: bounds.maxX - 0.5, y: 0, width: 0.5, height: bounds.height).fill()
 
         let fontSize = max(NSFont.systemFontSize - 2, 10)
-        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        let font = EditorFont.monospaced(ofSize: fontSize, weight: .regular)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: NSColor.quaternaryLabelColor
         ]
         let activeAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: fontSize, weight: .medium),
+            .font: EditorFont.monospaced(ofSize: fontSize, weight: .medium),
             .foregroundColor: NSColor.controlAccentColor
         ]
 
