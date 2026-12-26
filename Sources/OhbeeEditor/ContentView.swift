@@ -58,6 +58,7 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            store.commitPendingInput = { EditorTextOperationCenter.shared.commitPendingInput() }
             activateAppWindow()
             rebuildCommandPaletteActions()
         }

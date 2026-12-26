@@ -99,6 +99,7 @@ struct EditorFileCommands {
     }
 
     func closeTab(_ id: EditorDocument.ID) {
+        store.commitPendingInput?()
         guard let document = store.documents.first(where: { $0.id == id }) else {
             return
         }
@@ -115,6 +116,7 @@ struct EditorFileCommands {
     }
 
     func closeOtherTabs(keeping id: EditorDocument.ID) {
+        store.commitPendingInput?()
         let closingDocuments = store.documents.filter { $0.id != id }
         closeDocumentsWithWarning(closingDocuments) {
             store.closeOtherDocuments(keeping: id)
@@ -122,6 +124,7 @@ struct EditorFileCommands {
     }
 
     func closeTabsToRight(of id: EditorDocument.ID) {
+        store.commitPendingInput?()
         guard let index = store.documents.firstIndex(where: { $0.id == id }) else {
             return
         }
@@ -133,6 +136,7 @@ struct EditorFileCommands {
     }
 
     func closeAllTabs() {
+        store.commitPendingInput?()
         closeDocumentsWithWarning(store.documents) {
             store.closeAllDocuments()
         }

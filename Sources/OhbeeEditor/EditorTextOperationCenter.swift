@@ -309,10 +309,17 @@ final class EditorTextOperationCenter {
         return true
     }
 
-    private func finalizeMarkedText(in textView: NSTextView) {
-        if textView.hasMarkedText() {
-            textView.unmarkText()
+    func commitPendingInput() {
+        if let textView {
+            finalizeMarkedText(in: textView)
         }
+    }
+
+    private func finalizeMarkedText(in textView: NSTextView) {
+        guard textView.hasMarkedText() else { return }
+        textView.unmarkText()
+        // Keeps the input method from continuing with a word that is already in the text.
+        textView.inputContext?.discardMarkedText()
     }
 
     private func selectRangeAfterTransform(

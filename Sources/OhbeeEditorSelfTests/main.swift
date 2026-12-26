@@ -624,6 +624,37 @@ func testSearchIgnoresMatchesPastTheEnd() throws {
     }
 }
 
+func testPendingInputIsCommittedBeforeTextIsUsed() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let first = EditorDocument.scratch(index: 1)
+    let second = EditorDocument.scratch(index: 2)
+    let sessionStore = LocalSessionStore(fileURL: directory.appendingPathComponent("session.json"))
+    let store = EditorStore(documents: [first, second], selectedDocumentID: first.id, sessionStore: sessionStore)
+    var pending: String?
+    store.commitPendingInput = {
+        guard let text = pending else { return }
+        pending = nil
+        store.textBinding(for: first.id).wrappedValue = text
+    }
+
+    pending = "tiếng"
+    store.selectDocument(second.id)
+    try expect(store.documents[0].text == "tiếng", "Leaving a tab should keep the word being composed.")
+
+    store.selectDocument(first.id)
+    pending = "tiếng Việt"
+    let url = directory.appendingPathComponent("note.txt")
+    try expect(store.saveSelectedDocument(to: url), "Save should succeed.")
+    let saved = try String(contentsOf: url, encoding: .utf8)
+    try expect(saved == "tiếng Việt", "Saving should include the word being composed.")
+
+    pending = "tiếng Việt nhé"
+    store.flushPendingSessionSave()
+    let restored = try sessionStore.loadSession()?.documents.first?.text
+    try expect(restored == "tiếng Việt nhé", "Quitting should include the word being composed.")
+}
+
 func testEditorStoreCachesSearchEvaluation() throws {
     var document = EditorDocument.scratch(index: 1)
     document.text = String(repeating: "alpha beta ", count: 2_000)
@@ -3253,6 +3284,7 @@ let tests: [(String, () throws -> Void)] = [
     ("regex safety limits", testRegexSafetyLimits),
     ("whole-word large literal input", testWholeWordLargeLiteralInput),
     ("search ignores matches past the end", testSearchIgnoresMatchesPastTheEnd),
+    ("pending input is committed", testPendingInputIsCommittedBeforeTextIsUsed),
     ("editor store caches search evaluation", testEditorStoreCachesSearchEvaluation),
     ("search evaluation cancellation", testSearchEvaluationStopsWhenCancelled),
     ("search replace large literal input", testSearchReplaceLargeLiteralInputCompletes),

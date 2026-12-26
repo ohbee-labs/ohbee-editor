@@ -66,7 +66,14 @@ public final class EditorStore: ObservableObject {
     private static let maxRecentlyClosedFiles = 10
 
     @Published public private(set) var documents: [EditorDocument]
-    @Published public var selectedDocumentID: EditorDocument.ID?
+    @Published public var selectedDocumentID: EditorDocument.ID? {
+        willSet {
+            if newValue != selectedDocumentID { commitPendingInput?() }
+        }
+    }
+    /// Asks the editor to finish a word that an input method is still composing. Until then the
+    /// word is only on screen, so saving, quitting, or leaving the tab would lose it.
+    public var commitPendingInput: (() -> Void)?
     @Published public private(set) var statusMessage: String?
     @Published public private(set) var statusMessageTone: StatusMessageTone = .neutral
     @Published public var searchOptions = SearchOptions()
@@ -860,6 +867,7 @@ public final class EditorStore: ObservableObject {
     /// Saves to the tab's own file. Refuses when another program changed the file, unless the user
     /// chose to overwrite that change.
     public func saveSelectedDocument(overwritingChangesOnDisk: Bool = false) -> Bool {
+        commitPendingInput?()
         guard let document = selectedDocument else {
             return false
         }
@@ -877,6 +885,7 @@ public final class EditorStore: ObservableObject {
     }
 
     public func saveSelectedDocument(to fileURL: URL) -> Bool {
+        commitPendingInput?()
         guard let index = selectedDocumentIndex else {
             return false
         }
@@ -947,6 +956,7 @@ public final class EditorStore: ObservableObject {
 
     @discardableResult
     public func saveAllDocuments() -> SaveAllResult {
+        commitPendingInput?()
         var savedCount = 0
         var skippedScratchCount = 0
         var skippedCleanCount = 0
@@ -1426,6 +1436,7 @@ public final class EditorStore: ObservableObject {
     }
 
     public func flushPendingSessionSave() {
+        commitPendingInput?()
         let hadPendingSave = pendingSessionSave != nil
         pendingSessionSave?.cancel()
         pendingSessionSave = nil
