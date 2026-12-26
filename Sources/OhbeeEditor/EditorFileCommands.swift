@@ -30,6 +30,22 @@ struct EditorFileCommands {
             return store.saveSelectedDocument()
         }
 
+        if let document = store.selectedDocument, store.selectedDocumentChangedOnDisk {
+            let decision = ChangedFileWarning.decision(for: document)
+            guard reselect(document.id) else {
+                return false
+            }
+
+            switch decision {
+            case .saveAs:
+                return saveAs()
+            case .overwrite:
+                return store.saveSelectedDocument(overwritingChangesOnDisk: true)
+            case .cancel:
+                return false
+            }
+        }
+
         if store.saveSelectedDocument() {
             return true
         }
@@ -50,11 +66,18 @@ struct EditorFileCommands {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = document.title
 
-        guard panel.runModal() == .OK, let fileURL = panel.url else {
+        guard panel.runModal() == .OK, let fileURL = panel.url, reselect(document.id) else {
             return false
         }
 
         return store.saveSelectedDocument(to: fileURL)
+    }
+
+    /// Opening a file from Finder can switch tabs while an alert or panel is up. The answer is
+    /// about the tab that the alert or panel was shown for.
+    private func reselect(_ id: EditorDocument.ID) -> Bool {
+        store.selectDocument(id)
+        return store.selectedDocument?.id == id
     }
 
     func saveAll() {

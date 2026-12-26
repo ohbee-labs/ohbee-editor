@@ -26,9 +26,17 @@ public enum EditorFileError: LocalizedError {
     }
 }
 
+/// Identifies the state of a file on disk, to notice that another program changed it.
+public struct FileVersion: Codable, Equatable {
+    let modificationTime: TimeInterval
+    let byteCount: Int64
+}
+
 public struct TextFileContent {
     public let text: String
     public let encoding: TextFileEncoding
+    /// Taken before the file was read, so that a change during reading is noticed later.
+    public let version: FileVersion?
 }
 
 public struct EditorFileIO {
@@ -50,6 +58,7 @@ public struct EditorFileIO {
             createdAt: now,
             updatedAt: now,
             fileEncoding: content.encoding,
+            fileVersion: content.version,
             isLargeFile: isLargeFile
         )
     }
@@ -90,22 +99,38 @@ public struct EditorFileIO {
     }
 
     public func readContent(from fileURL: URL) throws -> TextFileContent {
+        let version = Self.version(of: fileURL)
         let data = try Data(contentsOf: fileURL)
         if let decoded = TextFileEncoding.decode(data) {
-            return TextFileContent(text: decoded.text, encoding: decoded.encoding)
+            return TextFileContent(text: decoded.text, encoding: decoded.encoding, version: version)
         }
 
         // Uses the encoding that another app recorded in the file's metadata, if any.
         var recordedEncoding = String.Encoding.utf8
         if let text = try? String(contentsOf: fileURL, usedEncoding: &recordedEncoding) {
-            return TextFileContent(text: text, encoding: TextFileEncoding(recorded: recordedEncoding, text: text, data: data))
+            return TextFileContent(text: text, encoding: TextFileEncoding(recorded: recordedEncoding, text: text, data: data), version: version)
         }
 
         if let decoded = TextFileEncoding.decodeAsWindowsLatin(data) {
-            return TextFileContent(text: decoded.text, encoding: decoded.encoding)
+            return TextFileContent(text: decoded.text, encoding: decoded.encoding, version: version)
         }
 
         throw EditorFileError.unreadableText
+    }
+
+    /// Returns nil when the file is missing or its attributes cannot be read.
+    public static func version(of fileURL: URL) -> FileVersion? {
+        let path = fileURL.resolvingSymlinksInPath().path
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+              let modificationDate = attributes[.modificationDate] as? Date,
+              let size = attributes[.size] as? NSNumber else {
+            return nil
+        }
+
+        return FileVersion(
+            modificationTime: modificationDate.timeIntervalSinceReferenceDate,
+            byteCount: size.int64Value
+        )
     }
 
     /// Returns the file size in bytes, or nil if the file attributes cannot be read.

@@ -34,6 +34,8 @@ public struct SaveAllResult: Equatable {
     public let failedCount: Int
     /// Saved files whose original encoding could not store the text any more.
     public let convertedToUTF8Count: Int
+    /// Files that another program changed. They are saved one by one, after a warning.
+    public let skippedChangedCount: Int
 
     public init(
         savedCount: Int,
@@ -42,7 +44,8 @@ public struct SaveAllResult: Equatable {
         skippedReadOnlyCount: Int,
         skippedUnauthorizedCount: Int = 0,
         failedCount: Int,
-        convertedToUTF8Count: Int = 0
+        convertedToUTF8Count: Int = 0,
+        skippedChangedCount: Int = 0
     ) {
         self.savedCount = savedCount
         self.skippedScratchCount = skippedScratchCount
@@ -51,6 +54,7 @@ public struct SaveAllResult: Equatable {
         self.skippedUnauthorizedCount = skippedUnauthorizedCount
         self.failedCount = failedCount
         self.convertedToUTF8Count = convertedToUTF8Count
+        self.skippedChangedCount = skippedChangedCount
     }
 }
 
@@ -672,6 +676,7 @@ public final class EditorStore: ObservableObject {
                     var document = self.documents[index]
                     document.text = content.text
                     document.fileEncoding = content.encoding
+                    document.fileVersion = content.version
                     document.loadState = .loaded
                     document.isMissingFile = false
                     document.updatedAt = Date()
@@ -805,12 +810,36 @@ public final class EditorStore: ObservableObject {
         persistRecentFiles()
     }
 
-    public func saveSelectedDocument() -> Bool {
+    /// True when another program changed the selected tab's file after its text was read, so that
+    /// saving would discard that change.
+    public var selectedDocumentChangedOnDisk: Bool {
+        selectedDocument.map(isChangedOnDisk) ?? false
+    }
+
+    /// A deleted file does not count: saving creates it again and discards nothing.
+    private func isChangedOnDisk(_ document: EditorDocument) -> Bool {
+        guard let fileURL = document.fileURL,
+              let knownVersion = document.fileVersion,
+              let currentVersion = EditorFileIO.version(of: fileURL) else {
+            return false
+        }
+
+        return currentVersion != knownVersion
+    }
+
+    /// Saves to the tab's own file. Refuses when another program changed the file, unless the user
+    /// chose to overwrite that change.
+    public func saveSelectedDocument(overwritingChangesOnDisk: Bool = false) -> Bool {
         guard let document = selectedDocument else {
             return false
         }
 
         guard let fileURL = document.fileURL else {
+            return false
+        }
+
+        if !overwritingChangesOnDisk, isChangedOnDisk(document) {
+            setStatus("Not saved: \(document.title) was changed by another app.", tone: .warning)
             return false
         }
 
@@ -853,6 +882,7 @@ public final class EditorStore: ObservableObject {
             var document = documents[index]
             let replacedEncoding = document.fileEncoding.flatMap { $0 == writtenEncoding ? nil : $0 }
             document.fileEncoding = writtenEncoding
+            document.fileVersion = EditorFileIO.version(of: fileURL)
             document.fileURL = fileURL
             document.securityScopedBookmark = makeSecurityScopedBookmark(for: fileURL)
             document.title = fileURL.lastPathComponent
@@ -894,6 +924,7 @@ public final class EditorStore: ObservableObject {
         var skippedUnauthorizedCount = 0
         var failedCount = 0
         var convertedToUTF8Count = 0
+        var skippedChangedCount = 0
 
         for index in documents.indices {
             guard documents[index].isDirty else {
@@ -921,12 +952,18 @@ public final class EditorStore: ObservableObject {
             // Save All runs outside the open/save panel flow, so it needs the same scoped
             // access lease that saving the selected document takes.
             retainSecurityScopedAccess(for: fileURL)
+            guard !isChangedOnDisk(documents[index]) else {
+                skippedChangedCount += 1
+                continue
+            }
+
             do {
                 let writtenEncoding = try fileIO.save(documents[index], to: fileURL)
                 if let encoding = documents[index].fileEncoding, encoding != writtenEncoding {
                     convertedToUTF8Count += 1
                 }
                 documents[index].fileEncoding = writtenEncoding
+                documents[index].fileVersion = EditorFileIO.version(of: fileURL)
                 documents[index].isDirty = false
                 documents[index].updatedAt = Date()
                 savedCount += 1
@@ -949,11 +986,13 @@ public final class EditorStore: ObservableObject {
             skippedReadOnlyCount: skippedReadOnlyCount,
             skippedUnauthorizedCount: skippedUnauthorizedCount,
             failedCount: failedCount,
-            convertedToUTF8Count: convertedToUTF8Count
+            convertedToUTF8Count: convertedToUTF8Count,
+            skippedChangedCount: skippedChangedCount
         )
         let hasWarning = result.failedCount > 0
             || result.skippedUnauthorizedCount > 0
             || result.convertedToUTF8Count > 0
+            || result.skippedChangedCount > 0
         setStatus(saveAllStatus(for: result), tone: hasWarning ? .warning : .neutral)
         return result
     }
@@ -1199,6 +1238,9 @@ public final class EditorStore: ObservableObject {
 
     private func saveAllStatus(for result: SaveAllResult) -> String {
         if result.savedCount == 0 && result.failedCount == 0 {
+            if result.skippedChangedCount > 0 {
+                return "No files saved. Some were changed by another app; save them one by one."
+            }
             if result.skippedUnauthorizedCount > 0 {
                 return "No files saved. Some tabs need file access restored first."
             }
@@ -1230,6 +1272,11 @@ public final class EditorStore: ObservableObject {
             parts.append(result.failedCount == 1 ? "failed 1 file" : "failed \(result.failedCount) files")
         }
 
+        if result.skippedChangedCount > 0 {
+            parts.append(result.skippedChangedCount == 1
+                ? "skipped 1 file changed by another app"
+                : "skipped \(result.skippedChangedCount) files changed by another app")
+        }
         if result.convertedToUTF8Count > 0 {
             parts.append("\(result.convertedToUTF8Count) now UTF-8 because the original encoding cannot store the text")
         }

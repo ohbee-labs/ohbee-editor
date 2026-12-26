@@ -2328,6 +2328,52 @@ func testSaveFallsBackToUTF8() throws {
     try expect(store.statusMessageTone == .warning, "Save All should announce the changed encoding.")
 }
 
+func testSaveNoticesChangesByOtherApps() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("shared.txt")
+    try "one".write(to: url, atomically: true, encoding: .utf8)
+    let store = EditorStore(sessionStore: NoopSessionStore())
+    store.openDocument(from: url)
+    try waitUntil("The file should load.") { store.selectedDocument?.text == "one" }
+    func edit(_ text: String) {
+        store.applyTransform(named: "Edit") { _ in .success(text: text, summary: "Edited.") }
+    }
+
+    edit("mine")
+    try expect(!store.selectedDocumentChangedOnDisk, "An untouched file should not count as changed.")
+    try expect(store.saveSelectedDocument(), "An untouched file should save.")
+    edit("mine again")
+    try expect(store.saveSelectedDocument(), "The app's own save should not count as a change.")
+
+    edit("my edit")
+    try "theirs".write(to: url, atomically: true, encoding: .utf8)
+    try expect(store.selectedDocumentChangedOnDisk, "A change by another app should be noticed.")
+    try expect(!store.saveSelectedDocument(), "Save should not silently discard the other change.")
+    let result = store.saveAllDocuments()
+    try expect(result.skippedChangedCount == 1 && result.savedCount == 0, "Save All should skip the changed file.")
+    var onDisk = try String(contentsOf: url, encoding: .utf8)
+    try expect(onDisk == "theirs", "The other change should still be on disk.")
+    try expect(store.selectedDocument?.isDirty == true, "The edit should stay unsaved.")
+
+    // The known version has to survive a relaunch with unsaved edits.
+    let edited = try unwrap(store.selectedDocument, "The edited tab should exist.")
+    let restored = try JSONDecoder().decode(EditorDocument.self, from: JSONEncoder().encode(edited))
+    let nextStore = EditorStore(
+        documents: [restored],
+        selectedDocumentID: restored.id,
+        sessionStore: NoopSessionStore()
+    )
+    try expect(!nextStore.saveSelectedDocument(), "The change should still be noticed after a relaunch.")
+    try expect(nextStore.saveSelectedDocument(overwritingChangesOnDisk: true), "The user may overwrite it.")
+    onDisk = try String(contentsOf: url, encoding: .utf8)
+    try expect(onDisk == "my edit", "Overwriting should write the edit.")
+    try expect(!nextStore.selectedDocumentChangedOnDisk, "The overwritten version is now the known one.")
+
+    try FileManager.default.removeItem(at: url)
+    try expect(nextStore.saveSelectedDocument(), "A deleted file can be created again.")
+}
+
 func testSaveFollowsSymbolicLinks() throws {
     let directory = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -3117,6 +3163,7 @@ let tests: [(String, () throws -> Void)] = [
     ("safe share findings carry line numbers", testSafeShareFindingsCarryLineNumbers),
     ("save keeps file encoding", testSaveKeepsFileEncoding),
     ("save falls back to UTF-8", testSaveFallsBackToUTF8),
+    ("save notices changes by other apps", testSaveNoticesChangesByOtherApps),
     ("save follows symbolic links", testSaveFollowsSymbolicLinks),
     ("tracking removal keeps other parameters exactly", testTrackingRemovalKeepsOtherParametersExactly),
     ("trailing whitespace on wide lines", testTrailingWhitespaceOnWideLines),

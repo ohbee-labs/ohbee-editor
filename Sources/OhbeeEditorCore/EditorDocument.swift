@@ -26,6 +26,9 @@ public struct EditorDocument: Identifiable, Codable, Equatable {
     /// How the backing file stores its text. Nil means UTF-8.
     public var fileEncoding: TextFileEncoding?
 
+    /// State of the backing file when its text was last read or written. Nil when unknown.
+    public var fileVersion: FileVersion?
+
     /// Set to true when the file on disk exceeds LargeFilePolicy.normalByteLimit.
     /// Not persisted in the session. Defaults to false on decode.
     public var isLargeFile: Bool = false
@@ -76,7 +79,7 @@ public struct EditorDocument: Identifiable, Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, title, text, fileURL, isScratch, isDirty, createdAt, updatedAt, language, sessionTextFileName, securityScopedBookmark
-        case fileEncoding
+        case fileEncoding, fileVersion
     }
 
     public init(
@@ -92,6 +95,7 @@ public struct EditorDocument: Identifiable, Codable, Equatable {
         sessionTextFileName: String? = nil,
         securityScopedBookmark: Data? = nil,
         fileEncoding: TextFileEncoding? = nil,
+        fileVersion: FileVersion? = nil,
         isLargeFile: Bool = false,
         isReadOnly: Bool = false,
         isMissingFile: Bool = false,
@@ -109,6 +113,7 @@ public struct EditorDocument: Identifiable, Codable, Equatable {
         self.sessionTextFileName = sessionTextFileName
         self.securityScopedBookmark = securityScopedBookmark
         self.fileEncoding = fileEncoding
+        self.fileVersion = fileVersion
         self.isLargeFile = isLargeFile
         self.isReadOnly = isReadOnly
         self.isMissingFile = isMissingFile
