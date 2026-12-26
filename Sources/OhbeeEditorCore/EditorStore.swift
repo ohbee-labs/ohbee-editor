@@ -166,8 +166,11 @@ public final class EditorStore: ObservableObject {
 
         // Restore text for file-backed documents whose text was not persisted in the session.
         // Deferred so init completes before async work begins.
+        // Only the tabs that exist now: one opened before this runs is already being read, and a
+        // second read could finish first and swallow the result of the first.
+        let restoredIDs = Set(self.documents.map(\.id))
         DispatchQueue.main.async { [weak self] in
-            self?.reloadFileBackedDocumentsIfNeeded()
+            self?.reloadFileBackedDocuments(restoredIDs)
             self?.scheduleSearchEvaluation(resetCurrentIndex: true)
         }
     }
@@ -1717,8 +1720,9 @@ public final class EditorStore: ObservableObject {
     }
 
     /// Reads the text of every tab flagged by `markDocumentsAwaitingText`.
-    private func reloadFileBackedDocumentsIfNeeded() {
-        for document in documents where document.loadState == .loading && needsTextFromDisk(document) {
+    private func reloadFileBackedDocuments(_ ids: Set<EditorDocument.ID>) {
+        for document in documents
+        where ids.contains(document.id) && document.loadState == .loading && needsTextFromDisk(document) {
             guard let fileURL = document.fileURL else { continue }
 
             loadText(for: document.id, from: fileURL) { [weak self] result in

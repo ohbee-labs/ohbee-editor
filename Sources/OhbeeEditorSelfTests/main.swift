@@ -3088,14 +3088,22 @@ func testUnreadableRestoredTabReportsFailure() throws {
 func testFailedOpenKeepsOneTab() throws {
     let directory = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let store = EditorStore(documents: [EditorDocument.scratch(index: 1)], sessionStore: NoopSessionStore())
-    let noteID = try unwrap(store.selectedDocumentID, "A note should be selected.")
-    store.openDocument(from: directory)
-    store.closeDocument(noteID)
-    try waitUntil("failed open") { store.statusMessage?.hasPrefix("Could not open file") == true }
-    try expect(store.documents.count == 1, "The window should always keep one tab.")
-    try expect(store.selectedDocument?.isScratch == true, "The remaining tab should be a usable note.")
-    store.clearRecentFiles()
+    // Opening right after launch used to read the file twice, and the wrong read could win. The
+    // order is random, so this repeats a few times.
+    for _ in 0..<30 {
+        let store = EditorStore(documents: [EditorDocument.scratch(index: 1)], sessionStore: NoopSessionStore())
+        let noteID = try unwrap(store.selectedDocumentID, "A note should be selected.")
+        store.openDocument(from: directory)
+        store.closeDocument(noteID)
+        try waitUntil("failed open") { store.selectedDocument?.loadState != .loading }
+        try expect(
+            store.statusMessage?.hasPrefix("Could not open file") == true,
+            "The failure should be reported by the open command, got: \(store.statusMessage ?? "nothing")"
+        )
+        try expect(store.documents.count == 1, "The window should always keep one tab.")
+        try expect(store.selectedDocument?.isScratch == true, "The remaining tab should be a usable note.")
+        store.clearRecentFiles()
+    }
 }
 
 func unwrap<T>(_ value: T?, _ message: String) throws -> T {
