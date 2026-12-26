@@ -450,24 +450,33 @@ final class SmartIndentingTextView: NSTextView {
 
     // MARK: - Column Selection
 
+    /// Set between an Option-click and its mouse-up. Column mode itself starts with the first drag,
+    /// so a plain Option-click only places the insertion point.
     private var columnAnchorPoint: NSPoint?
-    private var isColumnSelecting = false
     private var columnRanges: [NSRange] = []
+    private var isUpdatingColumnSelection = false
+
+    /// Column mode lasts exactly as long as the ranges it recorded are still the selection and the
+    /// text they were measured in. See `setSelectedRanges` and `didChangeText`.
+    private var isColumnSelecting: Bool { !columnRanges.isEmpty }
+    private var hasColumnText: Bool { columnRanges.contains { $0.length > 0 } }
 
     override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.option) {
-            isColumnSelecting = true
-            let anchorPoint = convert(event.locationInWindow, from: nil)
-            columnAnchorPoint = anchorPoint
-            refreshColumnRanges(from: anchorPoint, to: anchorPoint)
-        } else {
-            exitColumnMode()
+        columnRanges = []
+        guard event.modifierFlags.contains(.option) else {
+            columnAnchorPoint = nil
             super.mouseDown(with: event)
+            return
         }
+
+        window?.makeFirstResponder(self)
+        let anchorPoint = convert(event.locationInWindow, from: nil)
+        columnAnchorPoint = anchorPoint
+        setSelectedRange(NSRange(location: characterIndexForInsertion(at: anchorPoint), length: 0))
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard isColumnSelecting, let anchor = columnAnchorPoint else {
+        guard let anchor = columnAnchorPoint else {
             super.mouseDragged(with: event)
             return
         }
@@ -475,44 +484,58 @@ final class SmartIndentingTextView: NSTextView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard isColumnSelecting else {
+        guard columnAnchorPoint != nil else {
             super.mouseUp(with: event)
             return
         }
-        // Column selection stays active until a normal click or ESC
+        // Column selection stays active until the selection or the text changes, or ESC.
+        columnAnchorPoint = nil
+    }
+
+    /// Any selection the column code did not make itself (keyboard, Select All, search, a
+    /// transform) ends column mode, so copy, cut, and delete never act on ranges the user no
+    /// longer sees.
+    override func setSelectedRanges(
+        _ ranges: [NSValue],
+        affinity: NSSelectionAffinity,
+        stillSelecting: Bool
+    ) {
+        if !isUpdatingColumnSelection {
+            columnRanges = []
+        }
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+    }
+
+    /// Recorded ranges describe the text they were measured in. Paste, undo, and transforms
+    /// change it, after which the ranges could point past the end.
+    override func didChangeText() {
+        columnRanges = []
+        super.didChangeText()
     }
 
     private func refreshColumnRanges(from anchor: NSPoint, to current: NSPoint) {
         let ns = string as NSString
         let lineMap = LineMap(string: ns)
-        guard let anchorIdx = columnCharIndex(at: anchor),
-              let currentIdx = columnCharIndex(at: current) else { return }
-        let aLC = lineMap.lineAndColumn(for: anchorIdx)
-        let cLC = lineMap.lineAndColumn(for: currentIdx)
+        // Past the end of a line this returns the position before its line break, CRLF included.
+        let aLC = lineMap.lineAndColumn(for: characterIndexForInsertion(at: anchor))
+        let cLC = lineMap.lineAndColumn(for: characterIndexForInsertion(at: current))
         let sel = ColumnSelection(
             startLine: min(aLC.line, cLC.line),
             endLine: max(aLC.line, cLC.line),
             startCol: min(aLC.col, cLC.col),
             endCol: max(aLC.col, cLC.col)
         )
-        columnRanges = sel.ranges(in: ns, lineMap: lineMap)
-        selectedRanges = columnRanges.map { NSValue(range: $0) }
-    }
+        let ranges = sel.ranges(in: ns, lineMap: lineMap)
+        guard !ranges.isEmpty else { return }
 
-    private func columnCharIndex(at point: NSPoint) -> Int? {
-        guard let lm = layoutManager, let tc = textContainer else { return nil }
-        let p = NSPoint(x: point.x - textContainerInset.width,
-                        y: point.y - textContainerInset.height)
-        var fraction: CGFloat = 0
-        let idx = lm.characterIndex(for: p, in: tc,
-                                    fractionOfDistanceBetweenInsertionPoints: &fraction)
-        // Convert character index to insertion point: if past the midpoint of a character,
-        // advance by 1 so the character is included in the selection.
-        return fraction >= 0.5 ? idx + 1 : idx
+        isUpdatingColumnSelection = true
+        defer { isUpdatingColumnSelection = false }
+        columnRanges = ranges
+        selectedRanges = ranges.map { NSValue(range: $0) }
     }
 
     override func copy(_ sender: Any?) {
-        guard isColumnSelecting, !columnRanges.isEmpty else {
+        guard hasColumnText else {
             super.copy(sender)
             return
         }
@@ -522,7 +545,7 @@ final class SmartIndentingTextView: NSTextView {
     }
 
     override func cut(_ sender: Any?) {
-        guard isColumnSelecting, !columnRanges.isEmpty else {
+        guard hasColumnText else {
             super.cut(sender)
             return
         }
@@ -567,6 +590,12 @@ final class SmartIndentingTextView: NSTextView {
         }
         switch event.keyCode {
         case KeyCode.backspace, KeyCode.forwardDelete:
+            guard hasColumnText else {
+                // A zero-width column has nothing to delete, so the key acts on the caret.
+                exitColumnMode()
+                super.keyDown(with: event)
+                return
+            }
             deleteColumnRanges()
         case KeyCode.escape:
             exitColumnMode()
@@ -651,22 +680,21 @@ final class SmartIndentingTextView: NSTextView {
     }
 
     private func deleteColumnRanges() {
+        // The first deletion ends column mode, so work from a copy of the ranges.
+        let ranges = columnRanges
+        guard isEditable, let first = ranges.first else { return }
+
         undoManager?.beginUndoGrouping()
-        for range in columnRanges.sorted(by: { $0.location > $1.location }) {
+        for range in ranges.reversed() where range.length > 0 {
             insertText("", replacementRange: range)
         }
         undoManager?.endUndoGrouping()
-        exitColumnMode()
+        setSelectedRange(NSRange(location: min(first.location, (string as NSString).length), length: 0))
     }
 
     private func exitColumnMode() {
-        guard isColumnSelecting else { return }
-        isColumnSelecting = false
-        columnAnchorPoint = nil
-        let cursor = columnRanges.first.map { NSRange(location: $0.location, length: 0) }
-            ?? NSRange(location: selectedRange().location, length: 0)
-        columnRanges = []
-        setSelectedRange(cursor)
+        guard let first = columnRanges.first else { return }
+        setSelectedRange(NSRange(location: min(first.location, (string as NSString).length), length: 0))
     }
 
     // MARK: - Smart Indentation

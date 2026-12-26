@@ -71,12 +71,29 @@ public struct ColumnSelection {
             let len = lineMap.lineContentLength(line)
             let colA = min(startCol, len)
             let colB = min(endCol, len)
-            return NSRange(location: start + colA, length: colB - colA)
+            return Self.snappedToCharacters(NSRange(location: start + colA, length: colB - colA), in: ns)
         }
+    }
+
+    /// Columns are UTF-16 offsets, so a boundary can fall inside an emoji or a combining sequence
+    /// on some lines. Deleting half of one would corrupt the text, so a partly covered character
+    /// is included whole, and an empty range moves to the start of the character.
+    private static func snappedToCharacters(_ range: NSRange, in ns: NSString) -> NSRange {
+        guard range.location < ns.length else { return range }
+        guard range.length > 0 else {
+            return NSRange(location: ns.rangeOfComposedCharacterSequence(at: range.location).location, length: 0)
+        }
+        return ns.rangeOfComposedCharacterSequences(for: range)
     }
 }
 
 /// Extracts text from each range and joins with newlines, preserving the rectangular shape.
+/// Ranges are clamped to the text because an out-of-bounds substring raises an exception that
+/// Swift cannot catch.
 public func copyColumnRanges(_ ranges: [NSRange], from ns: NSString) -> String {
-    ranges.map { ns.substring(with: $0) }.joined(separator: "\n")
+    let bounds = NSRange(location: 0, length: ns.length)
+    return ranges.map { range in
+        guard range.location <= ns.length else { return "" }
+        return ns.substring(with: NSIntersectionRange(range, bounds))
+    }.joined(separator: "\n")
 }

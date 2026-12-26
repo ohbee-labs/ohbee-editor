@@ -2591,6 +2591,29 @@ func unwrap<T>(_ value: T?, _ message: String) throws -> T {
     return value
 }
 
+func testColumnSelectionKeepsCharactersWhole() throws {
+    // Column 1...3 cuts through both emoji on line 2 (each is two UTF-16 units).
+    let text = "abcdef\n😀😀😀\nabcdef" as NSString
+    let ranges = ColumnSelection(startLine: 0, endLine: 2, startCol: 1, endCol: 3)
+        .ranges(in: text, lineMap: LineMap(string: text))
+    try expect(copyColumnRanges(ranges, from: text) == "bc\n😀😀\nbc", "Partly covered characters should be kept whole.")
+
+    let mutable = NSMutableString(string: text)
+    for range in ranges.reversed() {
+        mutable.replaceCharacters(in: range, with: "")
+    }
+    try expect(mutable as String == "adef\n😀\nadef", "Deleting a column must not split an emoji.")
+
+    let caret = ColumnSelection(startLine: 1, endLine: 1, startCol: 1, endCol: 1)
+        .ranges(in: text, lineMap: LineMap(string: text))
+    try expect(caret == [NSRange(location: 7, length: 0)], "An empty column should sit on a character boundary.")
+}
+
+func testCopyColumnRangesClampsStaleRanges() throws {
+    let stale = [NSRange(location: 1, length: 5), NSRange(location: 9, length: 2), NSRange(location: 3, length: 0)]
+    try expect(copyColumnRanges(stale, from: "abc") == "bc\n\n", "Stale ranges must be clamped, not raise.")
+}
+
 let tests: [(String, () throws -> Void)] = [
     ("file size policy classification", testFileSizePolicyClassification),
     ("session text: clean file-backed omits text", testSessionTextForCleanFileBacked),
@@ -2706,7 +2729,9 @@ let tests: [(String, () throws -> Void)] = [
     ("loading document cannot be saved or edited", testLoadingDocumentCannotBeSavedOrEdited),
     ("restored tab is protected until loaded", testRestoredTabIsProtectedUntilLoaded),
     ("unreadable restored tab reports failure", testUnreadableRestoredTabReportsFailure),
-    ("failed open keeps one tab", testFailedOpenKeepsOneTab)
+    ("failed open keeps one tab", testFailedOpenKeepsOneTab),
+    ("column selection keeps characters whole", testColumnSelectionKeepsCharactersWhole),
+    ("column copy clamps stale ranges", testCopyColumnRangesClampsStaleRanges)
 ]
 
 do {
