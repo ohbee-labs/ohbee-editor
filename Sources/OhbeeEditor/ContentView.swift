@@ -211,6 +211,7 @@ struct ContentView: View {
                     .accessibilityLabel("Save")
             }
             .buttonStyle(.borderless)
+            .disabled(!store.canSaveSelectedDocument)
             .help("Save")
 
             Button {
@@ -220,6 +221,7 @@ struct ContentView: View {
                     .accessibilityLabel("Save As")
             }
             .buttonStyle(.borderless)
+            .disabled(!store.canSaveSelectedDocument)
             .help("Save As")
         }
         .padding(.horizontal, 10)

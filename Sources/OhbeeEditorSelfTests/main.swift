@@ -2414,6 +2414,54 @@ func testDuplicateRecentFileRecordsDoNotCrashLaunch() throws {
     try expect(store.recentFiles.first?.path == duplicatePath, "The newest recent-file entry should be preserved.")
 }
 
+func makeTemporaryDirectory() throws -> URL {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("ohbee-tests-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    return directory
+}
+
+func testSavingImageTabNeverWritesFile() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let imageURL = directory.appendingPathComponent("photo.png")
+    let imageBytes = Data((0..<500).map { UInt8($0 % 251) })
+    try imageBytes.write(to: imageURL)
+
+    let store = EditorStore(documents: [EditorDocument.scratch(index: 1)], sessionStore: NoopSessionStore())
+    try expect(store.canSaveSelectedDocument, "A note must stay saveable.")
+    store.openDocument(from: imageURL)
+    try expect(store.selectedDocument?.isImageFile == true, "The image tab should be selected.")
+    try expect(!store.canSaveSelectedDocument, "Save should be disabled for an image tab.")
+
+    try expect(!store.saveSelectedDocument(), "Saving an image tab must be refused.")
+    let bytesAfterSave = try Data(contentsOf: imageURL)
+    try expect(bytesAfterSave == imageBytes, "Save must leave the image bytes untouched.")
+
+    let copyURL = directory.appendingPathComponent("copy.png")
+    try expect(!store.saveSelectedDocument(to: copyURL), "Save As from an image tab must be refused.")
+    try expect(!FileManager.default.fileExists(atPath: copyURL.path), "Save As must not create an empty image.")
+    store.clearRecentFiles()
+}
+
+func testSaveAllSkipsDirtyImageTab() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let imageURL = directory.appendingPathComponent("photo.jpg")
+    let imageBytes = Data([1, 2, 3, 4])
+    try imageBytes.write(to: imageURL)
+    var document = EditorDocument.scratch(index: 1)
+    document.fileURL = imageURL
+    document.isScratch = false
+    document.isDirty = true
+
+    let store = EditorStore(documents: [document], sessionStore: NoopSessionStore())
+    let result = store.saveAllDocuments()
+    try expect(result.savedCount == 0, "Save All must not write an image tab.")
+    let bytesAfterSaveAll = try Data(contentsOf: imageURL)
+    try expect(bytesAfterSaveAll == imageBytes, "Save All must leave the image bytes untouched.")
+}
+
 let tests: [(String, () throws -> Void)] = [
     ("file size policy classification", testFileSizePolicyClassification),
     ("session text: clean file-backed omits text", testSessionTextForCleanFileBacked),
@@ -2521,7 +2569,9 @@ let tests: [(String, () throws -> Void)] = [
     ("safe share findings carry line numbers", testSafeShareFindingsCarryLineNumbers),
     ("safe share rejects wide numeric columns", testSafeShareRejectsWideNumericColumns),
     ("save as clears authorization requirement", testSaveAsClearsAuthorizationRequirement),
-    ("save all skips unauthorized tabs", testSaveAllSkipsUnauthorizedDocuments)
+    ("save all skips unauthorized tabs", testSaveAllSkipsUnauthorizedDocuments),
+    ("saving an image tab never writes the file", testSavingImageTabNeverWritesFile),
+    ("save all skips a dirty image tab", testSaveAllSkipsDirtyImageTab)
 ]
 
 do {

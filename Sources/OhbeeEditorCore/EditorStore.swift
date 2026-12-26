@@ -185,6 +185,15 @@ public final class EditorStore: ObservableObject {
         selectedDocument?.effectiveLanguage ?? .plainText
     }
 
+    /// False when the selected tab has no text buffer that could be written to a file.
+    public var canSaveSelectedDocument: Bool {
+        guard let selectedDocument else {
+            return false
+        }
+
+        return !selectedDocument.isImageFile
+    }
+
     public var selectedDocumentSupportsJSONTools: Bool {
         guard let selectedDocument else {
             return false
@@ -712,6 +721,13 @@ public final class EditorStore: ObservableObject {
             return false
         }
 
+        // Image tabs are view-only and carry no text, so writing the buffer would replace the
+        // picture with an empty file, whether the target is the original or a new path.
+        guard !documents[index].isImageFile else {
+            setStatus("Images are view-only: \(documents[index].title) was not changed.", tone: .warning)
+            return false
+        }
+
         // Block overwriting the original read-only file; Save As to a new path is always allowed.
         if documents[index].isReadOnly, fileURL == documents[index].fileURL {
             setStatus("Cannot save: \(documents[index].title) is read-only.", tone: .warning)
@@ -778,7 +794,7 @@ public final class EditorStore: ObservableObject {
                 continue
             }
 
-            guard !documents[index].isReadOnly else {
+            guard !documents[index].isReadOnly, !documents[index].isImageFile else {
                 skippedReadOnlyCount += 1
                 continue
             }

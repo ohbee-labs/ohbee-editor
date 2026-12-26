@@ -110,11 +110,13 @@ struct OhbeeEditorApp: App {
                     save()
                 }
                 .keyboardShortcut("s", modifiers: .command)
+                .disabled(!store.canSaveSelectedDocument)
 
                 Button("Save As...") {
                     saveAs()
                 }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(!store.canSaveSelectedDocument)
 
                 Button("Save All") {
                     saveAll()

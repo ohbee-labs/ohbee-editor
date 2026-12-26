@@ -24,6 +24,12 @@ struct EditorFileCommands {
 
     @discardableResult
     func save() -> Bool {
+        // An image tab has nothing to write. The store refuses it with a status message, and
+        // falling through to a Save As panel would only offer the same refusal twice.
+        if store.selectedDocument?.isImageFile == true {
+            return store.saveSelectedDocument()
+        }
+
         if store.saveSelectedDocument() {
             return true
         }
@@ -35,6 +41,10 @@ struct EditorFileCommands {
     func saveAs() -> Bool {
         guard let document = store.selectedDocument else {
             return false
+        }
+
+        if document.isImageFile {
+            return store.saveSelectedDocument()
         }
 
         let panel = NSSavePanel()
