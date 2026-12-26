@@ -85,6 +85,7 @@ struct HighlightedTextEditor: NSViewRepresentable {
 
         scrollView.documentView = textView
         context.coordinator.scrollView = scrollView
+        context.coordinator.observeScrolling(of: scrollView)
         if !isLargeFile {
             EditorViewCache.shared.store(context.coordinator, for: documentID)
         }
@@ -191,7 +192,8 @@ struct HighlightedTextEditor: NSViewRepresentable {
             textView.undoManager?.removeAllActions()
             context.coordinator.applyHighlighting(to: textView)
         } else if languageChanged || searchChanged || context.coordinator.needsHighlighting {
-            context.coordinator.applyHighlighting(to: textView)
+            // A long text has colors of the old language in every part that was scrolled through.
+            context.coordinator.applyHighlighting(to: textView, clearsWholeText: languageChanged)
         }
 
         if documentChanged {
@@ -244,6 +246,46 @@ struct HighlightedTextEditor: NSViewRepresentable {
             (scrollView?.documentView as? NSTextView)?.textStorage?.length ?? 0
         }
 
+        /// The part of a long text that is highlighted now. Nil when that is unknown or outdated.
+        private var highlightedRange: NSRange?
+        private var scrollObserver: NSObjectProtocol?
+
+        deinit {
+            if let scrollObserver {
+                NotificationCenter.default.removeObserver(scrollObserver)
+            }
+        }
+
+        /// Long texts are highlighted only around the visible part, so the rest follows on scroll.
+        func observeScrolling(of scrollView: NSScrollView) {
+            scrollView.contentView.postsBoundsChangedNotifications = true
+            scrollObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView,
+                queue: nil
+            ) { [weak self] _ in
+                self?.highlightAfterScrolling()
+            }
+        }
+
+        private func highlightAfterScrolling() {
+            guard let textView = scrollView?.documentView as? NSTextView,
+                  !isLargeFile,
+                  pendingHighlight == nil,
+                  characterCount > SimpleSyntaxHighlighter.visibleOnlyThreshold,
+                  language != .plainText || !searchOptions.query.isEmpty else { return }
+
+            scheduleHighlighting(after: 0.05) { [weak self, weak textView] in
+                guard let self, let textView else { return }
+                let visibleRange = textView.visibleCharacterRange()
+                if let highlighted = self.highlightedRange,
+                   NSUnionRange(highlighted, visibleRange) == highlighted {
+                    return
+                }
+                self.applyHighlighting(to: textView)
+            }
+        }
+
         private let highlighter = SimpleSyntaxHighlighter()
         private var pendingHighlight: DispatchWorkItem?
 
@@ -256,23 +298,34 @@ struct HighlightedTextEditor: NSViewRepresentable {
                 return
             }
 
+            highlightedRange = nil
             text.wrappedValue = textView.string
             scheduleHighlighting(to: textView)
         }
 
-        func applyHighlighting(to textView: NSTextView) {
+        func applyHighlighting(to textView: NSTextView, clearsWholeText: Bool = false) {
             pendingHighlight?.cancel()
             pendingHighlight = nil
             needsHighlighting = false
+            // Not `textView.font`: that is the font of the first character, which can be bold.
+            let font = EditorFont.monospaced(ofSize: fontSize, weight: .regular)
             guard !isLargeFile else {
-                let font = textView.font ?? EditorFont.monospaced(ofSize: fontSize, weight: .regular)
                 textView.applyEditorParagraphStyle(for: font)
                 textView.typingAttributes = textView.defaultEditorTypingAttributes(for: font)
                 applySearchHighlights(to: textView)
                 return
             }
-            highlighter.apply(language: language, to: textView, visibleOnlyWhenLarge: true)
+            highlighter.apply(
+                language: language,
+                font: font,
+                to: textView,
+                visibleOnlyWhenLarge: true,
+                clearsWholeText: clearsWholeText
+            )
             applySearchHighlights(to: textView)
+            highlightedRange = characterCount > SimpleSyntaxHighlighter.visibleOnlyThreshold
+                ? textView.visibleCharacterRangeWithContext()
+                : nil
         }
 
         func scheduleHighlighting(to textView: NSTextView) {
@@ -281,19 +334,20 @@ struct HighlightedTextEditor: NSViewRepresentable {
                 return
             }
 
-            pendingHighlight?.cancel()
-
-            let workItem = DispatchWorkItem { [weak self, weak textView] in
-                guard let self, let textView else {
-                    return
-                }
-
-                self.highlighter.apply(language: self.language, to: textView, visibleOnlyWhenLarge: true)
-                self.applySearchHighlights(to: textView)
+            scheduleHighlighting(after: 0.15) { [weak self, weak textView] in
+                guard let self, let textView else { return }
+                self.applyHighlighting(to: textView)
             }
+        }
 
+        private func scheduleHighlighting(after delay: TimeInterval, action: @escaping () -> Void) {
+            pendingHighlight?.cancel()
+            let workItem = DispatchWorkItem { [weak self] in
+                self?.pendingHighlight = nil
+                action()
+            }
             pendingHighlight = workItem
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
         }
 
         func cancelScheduledHighlighting() {
@@ -454,6 +508,10 @@ private extension NSTextView {
     }
 
     func visibleCharacterRangeWithContext() -> NSRange {
+        visibleCharacterRange(verticalMargin: 600)
+    }
+
+    func visibleCharacterRange(verticalMargin: CGFloat = 0) -> NSRange {
         let source = string as NSString
         guard
             let layoutManager,
@@ -463,7 +521,7 @@ private extension NSTextView {
             return NSRange(location: 0, length: source.length)
         }
 
-        let visibleRect = scrollView.contentView.bounds.insetBy(dx: 0, dy: -240)
+        let visibleRect = scrollView.contentView.bounds.insetBy(dx: 0, dy: -verticalMargin)
         let glyphRange = layoutManager.glyphRange(forBoundingRect: visibleRect, in: textContainer)
         var characterRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
         characterRange = source.lineRange(for: characterRange)
@@ -783,22 +841,28 @@ final class SmartIndentingTextView: NSTextView {
 
 private final class SimpleSyntaxHighlighter {
     private let maxHighlightedCharacters = 300_000
-    private let visibleOnlyThreshold = 80_000
+    /// Longer texts are highlighted only around the visible part.
+    static let visibleOnlyThreshold = 80_000
 
-    func apply(language: EditorLanguage, to textView: NSTextView, visibleOnlyWhenLarge: Bool = false) {
+    func apply(
+        language: EditorLanguage,
+        font: NSFont,
+        to textView: NSTextView,
+        visibleOnlyWhenLarge: Bool,
+        clearsWholeText: Bool
+    ) {
         guard let storage = textView.textStorage else {
             return
         }
 
         let text = textView.string
         let fullRange = NSRange(location: 0, length: (text as NSString).length)
-        let font = textView.font ?? EditorFont.monospaced(ofSize: NSFont.systemFontSize, weight: .regular)
         let defaultAttributes = textView.defaultEditorTypingAttributes(for: font)
 
-        if visibleOnlyWhenLarge && text.count > visibleOnlyThreshold {
+        if visibleOnlyWhenLarge && fullRange.length > Self.visibleOnlyThreshold {
             let visibleRange = textView.visibleCharacterRangeWithContext()
             storage.beginEditing()
-            storage.setAttributes(defaultAttributes, range: visibleRange)
+            storage.setAttributes(defaultAttributes, range: clearsWholeText ? fullRange : visibleRange)
             if visibleRange.length <= maxHighlightedCharacters {
                 let visibleText = (text as NSString).substring(with: visibleRange)
                 let partialStorage = NSTextStorage(string: visibleText, attributes: defaultAttributes)
@@ -821,7 +885,7 @@ private final class SimpleSyntaxHighlighter {
         storage.beginEditing()
         storage.setAttributes(defaultAttributes, range: fullRange)
 
-        if text.count <= maxHighlightedCharacters {
+        if fullRange.length <= maxHighlightedCharacters {
             highlight(language: language, text: text, storage: storage)
         }
 
@@ -1334,8 +1398,9 @@ private final class SimpleSyntaxHighlighter {
             let regex = try NSRegularExpression(pattern: pattern, options: options)
             let range = NSRange(location: 0, length: (text as NSString).length)
             var appliedRanges: [NSRange] = []
+            var covered = CoveredRanges(excludedRanges)
             for match in regex.matches(in: text, range: range) {
-                guard !overlaps(match.range, excludedRanges) else {
+                guard !covered.intersects(match.range) else {
                     continue
                 }
 
@@ -1357,12 +1422,16 @@ private final class SimpleSyntaxHighlighter {
         options: NSRegularExpression.Options = [],
         excludedRanges: [NSRange] = []
     ) {
+        guard storage.length > 0 else { return }
+
         do {
             let regex = try NSRegularExpression(pattern: pattern, options: options)
             let range = NSRange(location: 0, length: (text as NSString).length)
-            let font = EditorFont.monospaced(ofSize: NSFont.systemFontSize, weight: .bold)
+            let baseSize = (storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize
+            let font = EditorFont.monospaced(ofSize: baseSize ?? NSFont.systemFontSize, weight: .bold)
+            var covered = CoveredRanges(excludedRanges)
             for match in regex.matches(in: text, range: range) {
-                guard !overlaps(match.range, excludedRanges) else {
+                guard !covered.intersects(match.range) else {
                     continue
                 }
 
@@ -1374,7 +1443,30 @@ private final class SimpleSyntaxHighlighter {
         } catch {}
     }
 
-    private func overlaps(_ range: NSRange, _ ranges: [NSRange]) -> Bool {
-        ranges.contains { NSIntersectionRange(range, $0).length > 0 }
+    /// Character positions covered by a list of ranges. Matches arrive in order, so testing them
+    /// needs one pass over both lists instead of comparing every match with every range.
+    private struct CoveredRanges {
+        private let ranges: [NSRange]
+        private var next = 0
+
+        init(_ ranges: [NSRange]) {
+            var merged: [NSRange] = []
+            for range in ranges.sorted(by: { $0.location < $1.location }) where range.length > 0 {
+                if let last = merged.last, range.location <= NSMaxRange(last) {
+                    merged[merged.count - 1] = NSUnionRange(last, range)
+                } else {
+                    merged.append(range)
+                }
+            }
+            self.ranges = merged
+        }
+
+        /// Call with ranges in ascending order.
+        mutating func intersects(_ range: NSRange) -> Bool {
+            while next < ranges.count, NSMaxRange(ranges[next]) <= range.location {
+                next += 1
+            }
+            return next < ranges.count && NSIntersectionRange(range, ranges[next]).length > 0
+        }
     }
 }
