@@ -30,6 +30,8 @@ struct OhbeeHelpView: View {
                         HelpRow("Close Tab",              shortcut: "⌘W")
                         HelpRow("Next / Previous Tab",    shortcut: "⌃⇥ / ⌃⇧⇥")
                         HelpRow("Go to Tab 1–8 / Last",   shortcut: "⌘1–8 / ⌘9")
+                        HelpRow("Command Palette",        shortcut: "⌘⇧P")
+                        HelpRow("Compare Tabs",           shortcut: "⌘⇧C")
                         HelpRow("Find",                   shortcut: "⌘F")
                         HelpRow("Find Next / Previous",   shortcut: "⌘G / ⌘⇧G")
                         HelpRow("Find & Replace",         shortcut: "⌘⌥F")
@@ -68,11 +70,11 @@ struct OhbeeHelpView: View {
 
                     HelpSection(title: "Tips") {
                         HelpTip("All tools run locally. No internet connection is needed.")
-                        HelpTip("Text cleanup tools are available under the **Text Tools** menu.")
+                        HelpTip("All text tools are in the **Text Tools** menu, in the status bar, and in the Command Palette (⌘⇧P).")
                         HelpTip("Change syntax highlighting via **View → Language**.")
                         HelpTip("Toggle line numbers via **View → Show Line Numbers**.")
                         HelpTip("Document stats (lines, words, characters) appear in the status bar **(i)** button.")
-                        HelpTip("SHA-256 and MD5 hashes are available under the **Hash** status bar menu.")
+                        HelpTip("SHA-256 and MD5 checksums are under **Text Tools → Inspect**.")
                     }
                 }
                 .padding(.bottom, 8)

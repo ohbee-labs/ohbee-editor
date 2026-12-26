@@ -13,6 +13,7 @@ struct OhbeeEditorApp: App {
     @State private var isCompareVisible = false
     @State private var isSafeShareReviewVisible = false
     @State private var isCommandPaletteVisible = false
+    @State private var requestedLineFilter: LineFilterMode?
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("ohbee.lineNumbers") private var showLineNumbers = true
     @AppStorage("ohbee.wordWrap") private var wordWrap = true
@@ -25,7 +26,9 @@ struct OhbeeEditorApp: App {
                 isSearchVisible: $isSearchVisible,
                 searchFocusRequest: $searchFocusRequest,
                 isSafeShareReviewVisible: $isSafeShareReviewVisible,
-                isCommandPaletteVisible: $isCommandPaletteVisible
+                isCommandPaletteVisible: $isCommandPaletteVisible,
+                isCompareVisible: $isCompareVisible,
+                requestedLineFilter: $requestedLineFilter
             )
                 .frame(minWidth: 760, minHeight: 520)
                 .navigationTitle(store.windowTitle)
@@ -199,18 +202,6 @@ struct OhbeeEditorApp: App {
                     }
                     .keyboardShortcut("c", modifiers: [.command, .shift])
                     .disabled(store.documents.count < 2)
-
-                    Divider()
-
-                    Button("Vertical Selection…") {
-                        let alert = NSAlert()
-                        alert.messageText = "Vertical Selection"
-                        alert.informativeText = "Hold Option and drag to select a rectangular block of text.\n\nPress Escape or click elsewhere to exit vertical selection mode."
-                        alert.alertStyle = .informational
-                        alert.icon = NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil)
-                        alert.addButton(withTitle: "OK")
-                        alert.runModal()
-                    }
                 }
             }
 
@@ -274,88 +265,17 @@ struct OhbeeEditorApp: App {
             }
 
             CommandMenu("Text Tools") {
-                Button("Trim Whitespace") { apply("Trim Whitespace", BasicTextTransforms.trimWhitespace) }
-                Button("Trim Trailing Spaces") { apply("Trim Trailing Spaces", BasicTextTransforms.trimTrailingWhitespace) }
-                Button("Remove Empty Lines") { apply("Remove Empty Lines", BasicTextTransforms.removeEmptyLines) }
-                Button("Remove Duplicate Lines") { apply("Remove Duplicate Lines", BasicTextTransforms.removeDuplicateLines) }
-                Button("Sort Lines") { apply("Sort Lines", BasicTextTransforms.sortLines) }
-                Button("Join Lines") { apply("Join Lines", BasicTextTransforms.joinLines) }
-
-                Divider()
-
-                Button("lowercase") { apply("lowercase", BasicTextTransforms.lowercase) }
-                Button("UPPERCASE") { apply("UPPERCASE", BasicTextTransforms.uppercase) }
-                Button("Title Case") { apply("Title Case", BasicTextTransforms.titleCase) }
-                Button("snake_case") { apply("snake_case", BasicTextTransforms.snakeCase) }
-                Button("kebab-case") { apply("kebab-case", BasicTextTransforms.kebabCase) }
-                Button("camelCase") { apply("camelCase", BasicTextTransforms.camelCase) }
-
-                Divider()
-
-                Button("Clean AI Output") { apply("Clean AI Output", BasicTextTransforms.cleanAIOutput) }
-                    .keyboardShortcut("k", modifiers: [.command, .shift])
-                    .help("Strips surrounding Markdown code fences, collapses excess blank lines, trims trailing spaces, and normalizes line endings. One tap to clean up text copied from ChatGPT, Claude, or similar tools.")
-
-                Divider()
-
-                Button("Format JSON") { apply("Format JSON", JSONTools.format) }
-                    .keyboardShortcut("j", modifiers: [.command, .shift])
-                    .disabled(!store.selectedDocumentSupportsJSONTools)
-                Button("Minify JSON") { apply("Minify JSON", JSONTools.minify) }
-                    .keyboardShortcut("m", modifiers: [.command, .shift])
-                    .disabled(!store.selectedDocumentSupportsJSONTools)
-                Button("Validate JSON") { validateJSON() }
-                    .disabled(!store.selectedDocumentSupportsJSONTools)
-
-                Divider()
-
-                Button("Format XML") { apply("Format XML", XMLTools.format) }
-                    .disabled(!store.selectedDocumentSupportsXMLTools)
-                Button("Minify XML") { apply("Minify XML", XMLTools.minify) }
-                    .disabled(!store.selectedDocumentSupportsXMLTools)
-
-                Divider()
-
-                Button("Extract URLs") { apply("Extract URLs", LogCleanupTools.extractURLs) }
-                Button("Extract IPv4 Addresses") { apply("Extract IPv4 Addresses", LogCleanupTools.extractIPv4Addresses) }
-                Button("Remove Timestamp Prefixes") { apply("Remove Timestamp Prefixes", LogCleanupTools.removeTimestampPrefixes) }
-
-                Divider()
-
-                Button("Word Frequency") { wordFrequency() }
-
-                Divider()
-
-                Button("URL Encode") { apply("URL Encode", URLTools.encode) }
-                Button("URL Decode") { apply("URL Decode", URLTools.decode) }
-                Button("Remove Tracking Parameters") { apply("Remove Tracking Parameters", URLTools.removeTrackingParameters) }
-
-                Divider()
-
-                Button("Review Safe Share…") {
-                    isSafeShareReviewVisible = true
-                }
-                    .keyboardShortcut("r", modifiers: [.command, .shift])
-                Button("Detect Sensitive Text") { detectSensitiveText() }
-                Button("Mask Detected Patterns") { apply("Mask Detected Patterns", SafeShare.maskDetectedPatterns) }
-
-                Divider()
-
-                Button("SHA-256 Checksum") { computeChecksum("SHA-256", ChecksumTools.sha256(of:)) }
-                Button("MD5 Checksum") { computeChecksum("MD5", ChecksumTools.md5(of:)) }
-
-                Divider()
-
-                Button("Duplicate Line") { duplicateLineInActiveEditor() }
-                    .keyboardShortcut("d", modifiers: [.command, .shift])
-                Button("Move Line Up") { EditorTextOperationCenter.shared.moveLineInActiveEditor(up: true) }
-                Button("Move Line Down") { EditorTextOperationCenter.shared.moveLineInActiveEditor(up: false) }
+                TextToolMenu(
+                    groups: TextTool.Group.allCases,
+                    runner: TextToolRunner(
+                        store: store,
+                        filterLines: { requestedLineFilter = $0 },
+                        reviewSafeShare: { isSafeShareReviewVisible = true }
+                    ),
+                    registersShortcuts: true
+                )
             }
         }
-    }
-
-    private func apply(_ name: String, _ transform: @escaping (String) -> TextTransformResult) {
-        EditorTextOperationCenter.shared.applyTransform(named: name, store: store, transform: transform)
     }
 
     private func findAdjacent(forward: Bool) {
@@ -388,51 +308,6 @@ struct OhbeeEditorApp: App {
             get: { store.selectedLanguage },
             set: { store.setSelectedLanguage($0) }
         )
-    }
-
-    private func validateJSON() {
-        EditorTextOperationCenter.shared.inspectText(named: "Validate JSON", store: store) { text in
-            switch JSONTools.validate(text) {
-            case let .success(_, summary):
-                return (summary, .success)
-            case let .failure(message):
-                return (message, .warning)
-            }
-        }
-    }
-
-    private func computeChecksum(_ name: String, _ fn: (String) -> String?) {
-        EditorTextOperationCenter.shared.inspectText(named: name, store: store, isResultCopyable: true) { text in
-            if let hash = fn(text) {
-                return (hash, .neutral)
-            }
-            return ("Cannot compute \(name).", .warning)
-        }
-    }
-
-    private func duplicateLineInActiveEditor() {
-        EditorTextOperationCenter.shared.duplicateLineInActiveEditor()
-    }
-
-    private func wordFrequency() {
-        EditorTextOperationCenter.shared.inspectText(named: "Word Frequency", store: store) { text in
-            let entries = WordFrequencyTools.topWords(in: text, limit: 5)
-            if entries.isEmpty {
-                return ("No words found.", .neutral)
-            }
-            let preview = entries.map { "\($0.word)×\($0.count)" }.joined(separator: ", ")
-            return ("Top words: \(preview)", .neutral)
-        }
-    }
-
-    private func detectSensitiveText() {
-        EditorTextOperationCenter.shared.inspectText(named: "Safe Share", store: store) { text in
-            let message = SafeShare.detectionSummary(in: text)
-            let tone: StatusMessageTone = message.hasPrefix("Potential sensitive text found")
-                ? .warning
-                : .success
-            return (message, tone)
-        }
     }
 
     private var fileCommands: EditorFileCommands {

@@ -4,18 +4,28 @@ import SwiftUI
 struct SearchTextField: NSViewRepresentable {
     @Binding var text: String
     let focusRequest: Int
+    var placeholder = "Find"
+    var isBordered = true
     let onNext: () -> Void
     let onPrevious: () -> Void
     let onCancel: () -> Void
+    /// Called for the up and down arrow keys.
+    var onMove: ((_ down: Bool) -> Void)?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, onNext: onNext, onPrevious: onPrevious, onCancel: onCancel)
+        Coordinator(text: $text, onNext: onNext, onPrevious: onPrevious, onCancel: onCancel, onMove: onMove)
     }
 
     func makeNSView(context: Context) -> NSTextField {
         let textField = NSTextField(string: text)
-        textField.placeholderString = "Find"
-        textField.bezelStyle = .roundedBezel
+        textField.placeholderString = placeholder
+        if isBordered {
+            textField.bezelStyle = .roundedBezel
+        } else {
+            textField.isBordered = false
+            textField.drawsBackground = false
+            textField.focusRingType = .none
+        }
         textField.delegate = context.coordinator
         context.coordinator.lastFocusRequest = focusRequest
 
@@ -30,6 +40,7 @@ struct SearchTextField: NSViewRepresentable {
         context.coordinator.onNext = onNext
         context.coordinator.onPrevious = onPrevious
         context.coordinator.onCancel = onCancel
+        context.coordinator.onMove = onMove
 
         if textField.stringValue != text {
             textField.stringValue = text
@@ -59,18 +70,21 @@ struct SearchTextField: NSViewRepresentable {
         var onNext: () -> Void
         var onPrevious: () -> Void
         var onCancel: () -> Void
+        var onMove: ((_ down: Bool) -> Void)?
         var lastFocusRequest = 0
 
         init(
             text: Binding<String>,
             onNext: @escaping () -> Void,
             onPrevious: @escaping () -> Void,
-            onCancel: @escaping () -> Void
+            onCancel: @escaping () -> Void,
+            onMove: ((_ down: Bool) -> Void)?
         ) {
             self.text = text
             self.onNext = onNext
             self.onPrevious = onPrevious
             self.onCancel = onCancel
+            self.onMove = onMove
         }
 
         func controlTextDidChange(_ notification: Notification) {
@@ -86,6 +100,14 @@ struct SearchTextField: NSViewRepresentable {
             if commandSelector == #selector(NSResponder.cancelOperation(_:)), !textView.hasMarkedText() {
                 onCancel()
                 return true
+            }
+
+            if let onMove {
+                let isDown = commandSelector == #selector(NSResponder.moveDown(_:))
+                if isDown || commandSelector == #selector(NSResponder.moveUp(_:)) {
+                    onMove(isDown)
+                    return true
+                }
             }
 
             guard commandSelector == #selector(NSResponder.insertNewline(_:)) else {

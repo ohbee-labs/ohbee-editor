@@ -9,33 +9,18 @@ struct ContentView: View {
     @Binding var searchFocusRequest: Int
     @Binding var isSafeShareReviewVisible: Bool
     @Binding var isCommandPaletteVisible: Bool
+    @Binding var isCompareVisible: Bool
+    @Binding var requestedLineFilter: LineFilterMode?
+    @AppStorage("ohbee.lineNumbers") private var showLineNumbers = true
+    @AppStorage("ohbee.wordWrap") private var wordWrap = true
     @Environment(\.colorScheme) private var colorScheme
     @State private var showDocInfo = false
     @State private var showWordFrequency = false
     @State private var wordFrequencySnapshot: [WordFrequencyEntry] = []
-    @State private var showCompare = false
     @State private var showReportIssue = false
     @State private var safeShareRequest: SafeShareRequest?
     @State private var draggingDocumentID: EditorDocument.ID?
     @State private var lineFilterRequest: LineFilterRequest?
-    @State private var commandPaletteActions: [CommandPaletteAction] = []
-    @State private var statusBarWidth: CGFloat = 0
-
-    // Status bar responsive breakpoints (measured width of the status bar).
-    // Below each threshold, the matching group of controls is hidden because
-    // every status bar action is also reachable from the menu bar.
-    private let statusBarSecondaryButtonsMinWidth: CGFloat = 900
-    private let statusBarExtraMenusMinWidth: CGFloat = 820
-
-    // Word Frequency and Compare are the first to go when space is tight.
-    private var showsStatusBarSecondaryButtons: Bool {
-        statusBarWidth == 0 || statusBarWidth >= statusBarSecondaryButtonsMinWidth
-    }
-
-    // Log, XML, and Hash are niche menus hidden when the window gets narrow.
-    private var showsStatusBarExtraMenus: Bool {
-        statusBarWidth == 0 || statusBarWidth >= statusBarExtraMenusMinWidth
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -51,8 +36,8 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             if isCommandPaletteVisible {
                 CommandPaletteView(
-                    actions: commandPaletteActions,
-                    isPresented: $isCommandPaletteVisible
+                    actions: paletteActions,
+                    onClose: closeCommandPalette
                 )
                 .padding(.top, 56)
             }
@@ -60,7 +45,6 @@ struct ContentView: View {
         .onAppear {
             store.commitPendingInput = { EditorTextOperationCenter.shared.commitPendingInput() }
             activateAppWindow()
-            rebuildCommandPaletteActions()
         }
         .onChange(of: store.documents.map(\.id)) { ids in
             EditorViewCache.shared.retainOnly(Set(ids))
@@ -69,6 +53,12 @@ struct ContentView: View {
             if visible {
                 isSafeShareReviewVisible = false
                 presentSafeShareReview()
+            }
+        }
+        .onChange(of: requestedLineFilter) { mode in
+            if let mode {
+                requestedLineFilter = nil
+                presentLineFilter(mode)
             }
         }
         .sheet(item: $safeShareRequest) { request in
@@ -109,7 +99,10 @@ struct ContentView: View {
         .background(
             TabKeyboardShortcutView(
                 onClose: closeSelectedTabWithWarning,
-                onSelectAdjacent: fileCommands.selectAdjacentTab(forward:)
+                onSelectAdjacent: { forward in
+                    isCommandPaletteVisible = false
+                    fileCommands.selectAdjacentTab(forward: forward)
+                }
             )
         )
         .background(WindowTitleUpdater(title: store.windowTitle))
@@ -398,127 +391,17 @@ struct ContentView: View {
 
     private var statusBar: some View {
         HStack(spacing: 10) {
-            Menu("Lines") {
-                transformButton("Trim Whitespace", BasicTextTransforms.trimWhitespace)
-                transformButton("Trim Trailing Spaces", BasicTextTransforms.trimTrailingWhitespace)
-                transformButton("Remove Empty Lines", BasicTextTransforms.removeEmptyLines)
-                transformButton("Remove Duplicate Lines", BasicTextTransforms.removeDuplicateLines)
-                transformButton("Sort Lines A→Z", BasicTextTransforms.sortLines)
-                transformButton("Sort Lines Z→A", BasicTextTransforms.sortLinesDescending)
-                transformButton("Join Lines", BasicTextTransforms.joinLines)
+            Menu("Text Tools") {
+                TextToolMenu(groups: TextTool.Group.allCases.filter { $0 != .safeShare }, runner: toolRunner)
             }
+            .fixedSize()
             .controlSize(.small)
             .font(.caption)
-
-            Menu("Case") {
-                transformButton("lowercase", BasicTextTransforms.lowercase)
-                transformButton("UPPERCASE", BasicTextTransforms.uppercase)
-                transformButton("Title Case", BasicTextTransforms.titleCase)
-                transformButton("snake_case", BasicTextTransforms.snakeCase)
-                transformButton("kebab-case", BasicTextTransforms.kebabCase)
-                transformButton("camelCase", BasicTextTransforms.camelCase)
-                transformButton("PascalCase", BasicTextTransforms.pascalCase)
-            }
-            .controlSize(.small)
-            .font(.caption)
-
-            Menu("Cleanup") {
-                transformButton("Clean AI Output", BasicTextTransforms.cleanAIOutput)
-            }
-            .controlSize(.small)
-            .font(.caption)
-
-            if showsStatusBarExtraMenus {
-                Menu("Log") {
-                    Button("Keep Lines Containing…") {
-                        presentLineFilter(.keep)
-                    }
-                    Button("Remove Lines Containing…") {
-                        presentLineFilter(.remove)
-                    }
-                    Divider()
-                    transformButton("Extract URLs", LogCleanupTools.extractURLs)
-                    transformButton("Extract IPv4 Addresses", LogCleanupTools.extractIPv4Addresses)
-                    transformButton("Remove Timestamp Prefixes", LogCleanupTools.removeTimestampPrefixes)
-                }
-                .controlSize(.small)
-                .font(.caption)
-            }
-
-            Menu("JSON") {
-                transformButton("Format JSON", JSONTools.format)
-                transformButton("Minify JSON", JSONTools.minify)
-                Button("Validate JSON") {
-                    EditorTextOperationCenter.shared.inspectText(named: "Validate JSON", store: store) { text in
-                        switch JSONTools.validate(text) {
-                        case let .success(_, summary):
-                            return (summary, .success)
-                        case let .failure(message):
-                            return (message, .warning)
-                        }
-                    }
-                }
-            }
-            .controlSize(.small)
-            .font(.caption)
-            .disabled(!store.selectedDocumentSupportsJSONTools)
-
-            if showsStatusBarExtraMenus {
-                Menu("XML") {
-                    transformButton("Format XML", XMLTools.format)
-                    transformButton("Minify XML", XMLTools.minify)
-                }
-                .controlSize(.small)
-                .font(.caption)
-                .disabled(!store.selectedDocumentSupportsXMLTools)
-            }
-
-            Menu("URL") {
-                transformButton("URL Encode", URLTools.encode)
-                transformButton("URL Decode", URLTools.decode)
-                transformButton("Remove Tracking Parameters", URLTools.removeTrackingParameters)
-            }
-            .controlSize(.small)
-            .font(.caption)
-
-            if showsStatusBarExtraMenus {
-                Menu("Hash") {
-                    Button("SHA-256") {
-                        EditorTextOperationCenter.shared.inspectText(named: "SHA-256", store: store, isResultCopyable: true) { text in
-                            if let hash = ChecksumTools.sha256(of: text) {
-                                return (hash, .neutral)
-                            }
-                            return ("Cannot compute SHA-256.", .warning)
-                        }
-                    }
-                    Button("MD5") {
-                        EditorTextOperationCenter.shared.inspectText(named: "MD5", store: store, isResultCopyable: true) { text in
-                            if let hash = ChecksumTools.md5(of: text) {
-                                return (hash, .neutral)
-                            }
-                            return ("Cannot compute MD5.", .warning)
-                        }
-                    }
-                }
-                .controlSize(.small)
-                .font(.caption)
-            }
 
             Menu("Safe Share") {
-                Button("Review Safe Share…") {
-                    presentSafeShareReview()
-                }
-                Button("Detect Sensitive Text") {
-                    EditorTextOperationCenter.shared.inspectText(named: "Safe Share", store: store) { text in
-                        let message = SafeShare.detectionSummary(in: text)
-                        let tone: StatusMessageTone = message.hasPrefix("Potential sensitive text found")
-                            ? .warning
-                            : .success
-                        return (message, tone)
-                    }
-                }
-                transformButton("Mask Detected Patterns", SafeShare.maskDetectedPatterns)
+                TextToolMenu(groups: [.safeShare], runner: toolRunner)
             }
+            .fixedSize()
             .controlSize(.small)
             .font(.caption)
 
@@ -553,43 +436,32 @@ struct ContentView: View {
             .help("Copy All Text (⌥⌘C)")
             .disabled(store.selectedDocument?.text.isEmpty ?? true)
 
-            if showsStatusBarSecondaryButtons {
-                Button {
-                    wordFrequencySnapshot = WordFrequencyTools.topWords(in: store.selectedDocument?.text ?? "")
-                    showWordFrequency.toggle()
-                } label: {
-                    Image(systemName: "chart.bar.xaxis")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Word Frequency")
-                }
-                .buttonStyle(.borderless)
-                .help("Word Frequency")
-                .popover(isPresented: $showWordFrequency, arrowEdge: .top) {
-                    WordFrequencyView(entries: wordFrequencySnapshot)
-                }
-
-                Button {
-                    showCompare = true
-                } label: {
-                    Image(systemName: "arrow.left.arrow.right")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Compare Tabs")
-                }
-                .buttonStyle(.borderless)
-                .help("Compare Tabs")
-                .disabled(store.documents.count < 2)
-                .sheet(isPresented: $showCompare) {
-                    CompareTabsSheet(
-                        documents: store.documents,
-                        isPresented: $showCompare,
-                        onCompare: { baseID, changedID in
-                            store.openDiffTab(baseID: baseID, changedID: changedID)
-                        }
-                    )
-                }
+            Button {
+                wordFrequencySnapshot = WordFrequencyTools.topWords(in: store.selectedDocument?.text ?? "")
+                showWordFrequency.toggle()
+            } label: {
+                Image(systemName: "chart.bar.xaxis")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Word Frequency")
             }
+            .buttonStyle(.borderless)
+            .help("Word Frequency")
+            .popover(isPresented: $showWordFrequency, arrowEdge: .top) {
+                WordFrequencyView(entries: wordFrequencySnapshot)
+            }
+
+            Button {
+                isCompareVisible = true
+            } label: {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Compare Tabs")
+            }
+            .buttonStyle(.borderless)
+            .help("Compare Tabs")
+            .disabled(store.documents.count < 2)
 
             Button {
                 showDocInfo.toggle()
@@ -634,15 +506,6 @@ struct ContentView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
         .background(.bar)
-        .background(
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { statusBarWidth = proxy.size.width }
-                    .onChange(of: proxy.size.width) { newWidth in
-                        statusBarWidth = newWidth
-                    }
-            }
-        )
     }
 
     private var statusColor: Color {
@@ -674,81 +537,59 @@ struct ContentView: View {
         }
     }
 
-    private func rebuildCommandPaletteActions() {
-        commandPaletteActions = [
-            CommandPaletteAction(title: "New Note", subtitle: "Create a fresh scratch tab", keywords: "scratch tab") {
-                store.createScratchDocument()
-            },
-            CommandPaletteAction(title: "Find and Replace", subtitle: "Show current-tab search controls", keywords: "search replace") {
+    private var toolRunner: TextToolRunner {
+        TextToolRunner(store: store, filterLines: presentLineFilter, reviewSafeShare: presentSafeShareReview)
+    }
+
+    private func closeCommandPalette() {
+        isCommandPaletteVisible = false
+        EditorTextOperationCenter.shared.focusEditor(for: store)
+    }
+
+    private var paletteActions: [CommandPaletteAction] {
+        let runner = toolRunner
+        let hasText = !(store.selectedDocument?.text.isEmpty ?? true)
+        let commands = [
+            CommandPaletteAction(title: "New Note", detail: "⌘N", keywords: "scratch tab", isEnabled: store.canCreateScratchDocument, perform: store.createScratchDocument),
+            CommandPaletteAction(title: "Open…", detail: "⌘O", keywords: "file", isEnabled: store.canCreateScratchDocument, perform: openFile),
+            CommandPaletteAction(title: "Save", detail: "⌘S", keywords: "file", isEnabled: store.canSaveSelectedDocument) { save() },
+            CommandPaletteAction(title: "Save As…", detail: "⇧⌘S", keywords: "file", isEnabled: store.canSaveSelectedDocument) { saveAs() },
+            CommandPaletteAction(title: "Save All", detail: "⌥⌘S", keywords: "files", perform: fileCommands.saveAll),
+            CommandPaletteAction(title: "Close Tab", detail: "⌘W", perform: closeSelectedTabWithWarning),
+            CommandPaletteAction(title: "Reopen Closed File", detail: "⇧⌘T", keywords: "tab", isEnabled: store.canReopenClosedFile, perform: store.reopenLastClosedFile),
+            CommandPaletteAction(title: "Find and Replace", detail: "⌘F", keywords: "search") {
                 isSearchVisible = true
                 searchFocusRequest &+= 1
             },
-            CommandPaletteAction(title: "Review Safe Share", subtitle: "Review likely sensitive text before sharing", keywords: "mask redact secret token") {
-                presentSafeShareReview()
+            CommandPaletteAction(title: "Copy All Text", detail: "⌥⌘C", isEnabled: hasText) {
+                EditorTextOperationCenter.shared.copyAllText(store: store)
             },
-            CommandPaletteAction(title: "Clean AI Output", subtitle: "Remove fences, excess blanks, trailing spaces", keywords: "markdown fence cleanup") {
-                applyPaletteTransform("Clean AI Output", BasicTextTransforms.cleanAIOutput)
+            CommandPaletteAction(title: "Compare Tabs…", detail: "⇧⌘C", keywords: "diff", isEnabled: store.documents.count > 1) {
+                isCompareVisible = true
             },
-            CommandPaletteAction(title: "Format JSON", subtitle: "Pretty-print valid JSON", keywords: "json pretty") {
-                applyPaletteTransform("Format JSON", JSONTools.format)
+            CommandPaletteAction(title: showLineNumbers ? "Hide Line Numbers" : "Show Line Numbers", detail: "View") {
+                showLineNumbers.toggle()
             },
-            CommandPaletteAction(title: "Minify JSON", subtitle: "Compact valid JSON", keywords: "json compact") {
-                applyPaletteTransform("Minify JSON", JSONTools.minify)
-            },
-            CommandPaletteAction(title: "Remove Tracking Parameters", subtitle: "Strip common tracking query params from URLs", keywords: "url utm fbclid gclid") {
-                applyPaletteTransform("Remove Tracking Parameters", URLTools.removeTrackingParameters)
-            },
-            CommandPaletteAction(title: "Keep Lines Containing", subtitle: "Filter log lines by text", keywords: "log grep include") {
-                presentLineFilter(.keep)
-            },
-            CommandPaletteAction(title: "Remove Lines Containing", subtitle: "Drop log lines by text", keywords: "log exclude filter") {
-                presentLineFilter(.remove)
-            },
-            CommandPaletteAction(title: "Extract URLs", subtitle: "Keep unique URLs from messy text", keywords: "log links") {
-                applyPaletteTransform("Extract URLs", LogCleanupTools.extractURLs)
-            },
-            CommandPaletteAction(title: "Extract IPv4 Addresses", subtitle: "Keep unique IPv4 addresses", keywords: "log ip address") {
-                applyPaletteTransform("Extract IPv4 Addresses", LogCleanupTools.extractIPv4Addresses)
-            },
-            CommandPaletteAction(title: "Remove Timestamp Prefixes", subtitle: "Strip common log timestamp prefixes", keywords: "log date time") {
-                applyPaletteTransform("Remove Timestamp Prefixes", LogCleanupTools.removeTimestampPrefixes)
-            },
-            CommandPaletteAction(title: "Mask Detected Patterns", subtitle: "Mask likely secrets, emails, tokens, and phone numbers", keywords: "safe share redact") {
-                applyPaletteTransform("Mask Detected Patterns", SafeShare.maskDetectedPatterns)
-            },
-            CommandPaletteAction(title: "Trim Trailing Spaces", subtitle: "Remove spaces and tabs at line ends", keywords: "whitespace cleanup") {
-                applyPaletteTransform("Trim Trailing Spaces", BasicTextTransforms.trimTrailingWhitespace)
-            },
-            CommandPaletteAction(title: "Sort Lines A-Z", subtitle: "Sort selected or full text", keywords: "lines ascending") {
-                applyPaletteTransform("Sort Lines A-Z", BasicTextTransforms.sortLines)
-            },
-            CommandPaletteAction(title: "Remove Duplicate Lines", subtitle: "Keep first occurrence of each line", keywords: "unique lines") {
-                applyPaletteTransform("Remove Duplicate Lines", BasicTextTransforms.removeDuplicateLines)
+            CommandPaletteAction(title: wordWrap ? "Do Not Wrap Text" : "Wrap Text", detail: "View", keywords: "word lines") {
+                wordWrap.toggle()
             }
         ]
-    }
-
-    @ViewBuilder
-    private func transformButton(
-        _ title: String,
-        _ transform: @escaping (String) -> TextTransformResult
-    ) -> some View {
-        Button(title) {
-            EditorTextOperationCenter.shared.applyTransform(named: title, store: store, transform: transform)
+        let tools = TextTool.all.map { tool in
+            CommandPaletteAction(
+                title: tool.title,
+                detail: tool.detail,
+                keywords: "\(tool.group.rawValue) \(tool.keywords)",
+                isEnabled: runner.isEnabled(tool),
+                perform: { runner.run(tool) }
+            )
         }
+        return commands + tools
     }
 
     private func selectCurrentSearchMatch() {
         DispatchQueue.main.async {
             EditorTextOperationCenter.shared.selectCurrentSearchMatch(store: store)
         }
-    }
-
-    private func applyPaletteTransform(
-        _ title: String,
-        _ transform: @escaping (String) -> TextTransformResult
-    ) {
-        EditorTextOperationCenter.shared.applyTransform(named: title, store: store, transform: transform)
     }
 
     private func presentLineFilter(_ mode: LineFilterMode) {
@@ -1273,167 +1114,6 @@ private struct DocumentInfoView: View {
     }
 }
 
-private struct CommandPaletteAction: Identifiable {
-    let id: String
-    let title: String
-    let subtitle: String
-    let keywords: String
-    let perform: () -> Void
-
-    init(title: String, subtitle: String, keywords: String = "", perform: @escaping () -> Void) {
-        self.id = title
-        self.title = title
-        self.subtitle = subtitle
-        self.keywords = keywords
-        self.perform = perform
-    }
-
-    func matches(_ query: String) -> Bool {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return true
-        }
-
-        let haystack = "\(title) \(subtitle) \(keywords)"
-        return haystack.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-    }
-}
-
-private struct CommandPaletteView: View {
-    let actions: [CommandPaletteAction]
-    @Binding var isPresented: Bool
-    @State private var query = ""
-    @FocusState private var isSearchFocused: Bool
-
-    private var filteredActions: [CommandPaletteAction] {
-        actions.filter { $0.matches(query) }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "command")
-                    .foregroundStyle(.secondary)
-
-                TextField("Command", text: $query)
-                    .textFieldStyle(.plain)
-                    .focused($isSearchFocused)
-                    .onSubmit(runFirstAction)
-
-                Button {
-                    isPresented = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .accessibilityLabel("Close Command Palette")
-                }
-                .buttonStyle(.borderless)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-
-            Divider()
-
-            if filteredActions.isEmpty {
-                Text("No commands")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(filteredActions.prefix(10)) { action in
-                        Button {
-                            run(action)
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "return")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 16)
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(action.title)
-                                        .font(.callout)
-                                        .foregroundStyle(.primary)
-                                    Text(action.subtitle)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-
-                                Spacer()
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        if action.id != filteredActions.prefix(10).last?.id {
-                            Divider()
-                        }
-                    }
-                }
-            }
-        }
-        .frame(width: 460)
-        .background(.regularMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .shadow(radius: 18, y: 8)
-        .onAppear {
-            isSearchFocused = true
-        }
-        .onExitCommand {
-            isPresented = false
-        }
-    }
-
-    private func runFirstAction() {
-        guard let action = filteredActions.first else {
-            return
-        }
-
-        run(action)
-    }
-
-    private func run(_ action: CommandPaletteAction) {
-        isPresented = false
-        action.perform()
-    }
-}
-
-private enum LineFilterMode {
-    case keep
-    case remove
-
-    var title: String {
-        switch self {
-        case .keep:
-            return "Keep Lines Containing"
-        case .remove:
-            return "Remove Lines Containing"
-        }
-    }
-
-    var prompt: String {
-        switch self {
-        case .keep:
-            return "Keep lines containing"
-        case .remove:
-            return "Remove lines containing"
-        }
-    }
-
-    func transform(query: String) -> (String) -> TextTransformResult {
-        switch self {
-        case .keep:
-            return LogCleanupTools.keepLines(containing: query)
-        case .remove:
-            return LogCleanupTools.removeLines(containing: query)
-        }
-    }
-}
-
 private struct SafeShareRequest: Identifiable {
     let id = UUID()
     let target: TextOperationTarget
@@ -1467,7 +1147,7 @@ private struct LineFilterSheet: View {
             Text(request.title)
                 .font(.headline)
 
-            TextField(request.mode.prompt, text: $query)
+            TextField("Text to look for", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .focused($isFocused)
                 .onSubmit(apply)

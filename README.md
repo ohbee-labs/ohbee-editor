@@ -29,7 +29,7 @@ Plain Text · Markdown · JSON · YAML · HTML · XML · CSS · JavaScript · Sw
 Plain Text mode stays visually plain: no automatic URL linkification or browser-opening behavior.
 
 ### Text Tools
-A dedicated **Text Tools** menu for common text operations — no copy-pasting into web tools:
+Common text operations in the **Text Tools** menu, in the status bar, and in the **Command Palette** (`⌘⇧P`, then type, `↑`/`↓`, and `Return`) — no copy-pasting into web tools:
 
 | Operation | Description |
 |---|---|
@@ -131,6 +131,7 @@ After installing, Ohbee Editor appears as an option in **Get Info → Open With*
 | `⌃⇥` / `⌃⇧⇥` | Next / previous tab |
 | `⌘1`–`⌘8`, `⌘9` | Go to that tab, go to the last tab |
 | `⌘⇧T` | Reopen closed file |
+| `⌘⇧P` | Command Palette |
 | `⌘F` | Find |
 | `⌘⌥F` | Find and Replace |
 | `⌘G` / `⌘⇧G` | Find next / previous |

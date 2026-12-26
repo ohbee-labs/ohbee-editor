@@ -3380,6 +3380,33 @@ func testReplaceAllEdgeCases() throws {
     )
 }
 
+func testCommandSearchRanksTitlesFirst() throws {
+    let commands: [(title: String, otherText: String)] = [
+        ("Clean Output", "Remove blank lines cleanup"),
+        ("Remove Duplicate Lines", "unique"),
+        ("Duplicate Line", "Repeat lines"),
+        ("Move Line Up", "⌥↑"),
+        ("Keep Lines Containing…", "Filter")
+    ]
+    func titles(_ query: String) -> [String] {
+        CommandSearch.rankedIndices(of: commands, query: query).map { commands[$0].title }
+    }
+    func expectTitles(_ query: String, _ expected: [String]) throws {
+        try expect(titles(query) == expected, "\"\(query)\" found \(titles(query))")
+    }
+
+    try expectTitles(" duplicate  LINE ", ["Duplicate Line", "Remove Duplicate Lines"])
+    try expectTitles("move line up", ["Move Line Up", "Remove Duplicate Lines", "Clean Output"])
+    try expectTitles("lines keep", ["Keep Lines Containing…"])
+    try expectTitles("remove", ["Remove Duplicate Lines", "Clean Output"])
+    try expectTitles("unique", ["Remove Duplicate Lines"])
+    try expectTitles("nothing", [])
+    try expectTitles("  ", commands.map(\.title))
+    for command in commands {
+        try expect(titles(command.title).first == command.title, "\(command.title) should find itself first")
+    }
+}
+
 func testReplaceAllRefusesProtectedTabs() throws {
     var image = EditorDocument.scratch(index: 1)
     image.fileURL = URL(fileURLWithPath: "/tmp/ohbee-missing-\(UUID().uuidString).png")
@@ -3540,7 +3567,8 @@ let tests: [(String, () throws -> Void)] = [
     ("column copy clamps stale ranges", testCopyColumnRangesClampsStaleRanges),
     ("replace current uses surrounding text", testReplaceCurrentUsesSurroundingText),
     ("replace all edge cases", testReplaceAllEdgeCases),
-    ("replace all refuses protected tabs", testReplaceAllRefusesProtectedTabs)
+    ("replace all refuses protected tabs", testReplaceAllRefusesProtectedTabs),
+    ("command search ranks titles first", testCommandSearchRanksTitlesFirst)
 ]
 
 do {
