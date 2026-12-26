@@ -61,7 +61,13 @@ struct EditorFileCommands {
         store.saveAllDocuments()
     }
 
+    /// Command-W reaches the menu item also while a sheet or panel is open. The tab behind it
+    /// must stay, because the sheet still refers to it.
     func closeSelectedTab() {
+        guard NSApp.modalWindow == nil, !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else {
+            return
+        }
+
         guard let selectedDocumentID = store.selectedDocumentID else {
             return
         }

@@ -1,6 +1,15 @@
 import AppKit
 import OhbeeEditorCore
 
+/// The exact text a sheet was opened for. Sheets apply their result later, when the selected tab,
+/// the selection, or the text may have changed.
+struct TextOperationTarget {
+    let documentID: EditorDocument.ID
+    /// Nil when the document had no editor on screen, so the whole text is meant.
+    let range: NSRange?
+    let text: String
+}
+
 final class EditorTextOperationCenter {
     static let shared = EditorTextOperationCenter()
 
@@ -83,15 +92,26 @@ final class EditorTextOperationCenter {
         store.reportOperationStatus("\(name): \(result.message)", tone: result.tone)
     }
 
-    func operationText(store: EditorStore) -> String {
+    /// Captures the selection, or the whole text, of the selected tab. Returns nil, after
+    /// reporting why, when the tab has no usable text.
+    func operationTarget(named name: String, store: EditorStore) -> TextOperationTarget? {
+        guard let document = store.selectedDocument else { return nil }
+        if let reason = document.textUnavailableReason {
+            store.reportOperationStatus("\(name): \(reason)", tone: .warning)
+            return nil
+        }
         guard let textView = activeTextView(for: store) else {
-            return store.selectedDocument?.text ?? ""
+            return TextOperationTarget(documentID: document.id, range: nil, text: document.text)
         }
 
         finalizeMarkedText(in: textView)
         let source = textView.string as NSString
         let targetRange = operationRange(in: textView, textLength: source.length)
-        return source.substring(with: targetRange)
+        return TextOperationTarget(
+            documentID: document.id,
+            range: targetRange,
+            text: source.substring(with: targetRange)
+        )
     }
 
     func selectedText(store: EditorStore) -> String? {
@@ -109,10 +129,44 @@ final class EditorTextOperationCenter {
         return source.substring(with: selectedRange)
     }
 
-    func applyReviewedText(_ replacement: String, named name: String, store: EditorStore) {
-        applyTransform(named: name, store: store) { _ in
-            .success(text: replacement, summary: "Applied Safe Share mask.")
+    /// Applies a sheet's result to the text it was opened for, and to nothing else.
+    func applyTransform(
+        named name: String,
+        to target: TextOperationTarget,
+        store: EditorStore,
+        transform: (String) -> TextTransformResult
+    ) {
+        guard store.selectedDocumentID == target.documentID else {
+            store.reportOperationStatus("\(name): not applied, because another tab is selected now.", tone: .warning)
+            return
         }
+
+        if let range = target.range, let textView = activeTextView(for: store) {
+            let source = textView.string as NSString
+            guard NSMaxRange(range) <= source.length, source.substring(with: range) == target.text else {
+                store.reportOperationStatus("\(name): not applied, because the text has changed.", tone: .warning)
+                return
+            }
+
+            switch transform(target.text) {
+            // Selecting the target would lose the caret, so do it only when the text changes.
+            case .success(target.text, _):
+                store.reportOperationStatus("\(name): no changes.")
+            case let .failure(message):
+                store.reportOperationStatus("\(name): \(message)", tone: .warning)
+            case let result:
+                textView.setSelectedRange(range)
+                applyTransform(named: name, store: store) { _ in result }
+            }
+            return
+        }
+
+        if store.selectedDocument?.text != target.text {
+            store.reportOperationStatus("\(name): not applied, because the text has changed.", tone: .warning)
+            return
+        }
+
+        applyTransform(named: name, store: store, transform: transform)
     }
 
     func selectCurrentSearchMatch(store: EditorStore) {

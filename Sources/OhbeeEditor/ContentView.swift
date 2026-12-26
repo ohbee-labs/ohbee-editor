@@ -15,7 +15,7 @@ struct ContentView: View {
     @State private var wordFrequencySnapshot: [WordFrequencyEntry] = []
     @State private var showCompare = false
     @State private var showReportIssue = false
-    @State private var safeShareReview: SafeShareReview?
+    @State private var safeShareRequest: SafeShareRequest?
     @State private var draggingDocumentID: EditorDocument.ID?
     @State private var lineFilterRequest: LineFilterRequest?
     @State private var commandPaletteActions: [CommandPaletteAction] = []
@@ -66,24 +66,25 @@ struct ContentView: View {
         }
         .onChange(of: isSafeShareReviewVisible) { visible in
             if visible {
-                prepareSafeShareReview()
+                isSafeShareReviewVisible = false
+                presentSafeShareReview()
             }
         }
-        .sheet(isPresented: $isSafeShareReviewVisible) {
+        .sheet(item: $safeShareRequest) { request in
             SafeShareReviewView(
-                review: safeShareReview ?? SafeShare.review(in: ""),
+                review: request.review,
                 onApplyMask: { maskedText in
-                    if safeShareReview != nil {
-                        EditorTextOperationCenter.shared.applyReviewedText(
-                            maskedText,
-                            named: "Safe Share Mask",
-                            store: store
-                        )
+                    EditorTextOperationCenter.shared.applyTransform(
+                        named: "Safe Share Mask",
+                        to: request.target,
+                        store: store
+                    ) { _ in
+                        .success(text: maskedText, summary: "Applied Safe Share mask.")
                     }
-                    isSafeShareReviewVisible = false
+                    safeShareRequest = nil
                 },
                 onCancel: {
-                    isSafeShareReviewVisible = false
+                    safeShareRequest = nil
                 }
             )
         }
@@ -93,6 +94,7 @@ struct ContentView: View {
                 onApply: { query in
                     EditorTextOperationCenter.shared.applyTransform(
                         named: request.title,
+                        to: request.target,
                         store: store,
                         transform: request.mode.transform(query: query)
                     )
@@ -703,6 +705,9 @@ struct ContentView: View {
     }
 
     private func presentLineFilter(_ mode: LineFilterMode) {
+        guard let target = EditorTextOperationCenter.shared.operationTarget(named: mode.title, store: store) else {
+            return
+        }
         let selected = EditorTextOperationCenter.shared.selectedText(store: store)
         let initialQuery: String
         if let selected, !selected.contains("\n"), !selected.contains("\r"), selected.count <= 80 {
@@ -710,16 +715,15 @@ struct ContentView: View {
         } else {
             initialQuery = ""
         }
-        lineFilterRequest = LineFilterRequest(mode: mode, initialQuery: initialQuery)
+        lineFilterRequest = LineFilterRequest(mode: mode, initialQuery: initialQuery, target: target)
     }
 
     private func presentSafeShareReview() {
-        isSafeShareReviewVisible = true
-    }
-
-    private func prepareSafeShareReview() {
-        let text = EditorTextOperationCenter.shared.operationText(store: store)
-        safeShareReview = SafeShare.review(in: text)
+        // An image or an unloaded file has no text; an empty review would read as "all clear".
+        guard let target = EditorTextOperationCenter.shared.operationTarget(named: "Safe Share", store: store) else {
+            return
+        }
+        safeShareRequest = SafeShareRequest(target: target, review: SafeShare.review(in: target.text))
     }
 
     private func copyToPasteboard(_ text: String) {
@@ -966,8 +970,10 @@ private struct TabKeyboardShortcutView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.view = view
         context.coordinator.installMonitor()
-        return NSView(frame: .zero)
+        return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
@@ -980,6 +986,7 @@ private struct TabKeyboardShortcutView: NSViewRepresentable {
 
     final class Coordinator {
         var onClose: () -> Void
+        weak var view: NSView?
         private var monitor: Any?
 
         init(onClose: @escaping () -> Void) {
@@ -992,11 +999,19 @@ private struct TabKeyboardShortcutView: NSViewRepresentable {
             }
 
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard Self.isCloseTabShortcut(event) else {
+                // The monitor sees every key press in the app. While a sheet, alert, or panel is
+                // up, closing the tab behind it would pull the document out from under it.
+                guard let self,
+                      Self.isCloseTabShortcut(event),
+                      let window = self.view?.window,
+                      event.window === window,
+                      window.attachedSheet == nil,
+                      NSApp.modalWindow == nil
+                else {
                     return event
                 }
 
-                self?.onClose()
+                self.onClose()
                 return nil
             }
         }
@@ -1345,10 +1360,17 @@ private enum LineFilterMode {
     }
 }
 
+private struct SafeShareRequest: Identifiable {
+    let id = UUID()
+    let target: TextOperationTarget
+    let review: SafeShareReview
+}
+
 private struct LineFilterRequest: Identifiable {
     let id = UUID()
     let mode: LineFilterMode
     let initialQuery: String
+    let target: TextOperationTarget
 
     var title: String { mode.title }
 }
