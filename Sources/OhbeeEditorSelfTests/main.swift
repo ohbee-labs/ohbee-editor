@@ -2728,6 +2728,8 @@ func testSafeShareHandlesLargeInputQuickly() throws {
         "blank lines": String(repeating: "\n", count: 200_000),
         "indented lines": String(repeating: "  \t \n", count: 60_000),
         "dotted run": String(repeating: "a.", count: 150_000),
+        "keyword run": String(repeating: "password_", count: 20_000),
+        "keyword and dash run": String(repeating: "secret-token-", count: 15_000),
         "many emails": String(repeating: "mail user@example.com now\n", count: 20_000)
     ]
 

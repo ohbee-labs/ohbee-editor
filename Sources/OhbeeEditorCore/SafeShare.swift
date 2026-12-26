@@ -90,7 +90,8 @@ public enum SafeShare {
     private static let privateKeyHeader = #"(?-i)-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"#
 
     // No repetition here may rescan the same characters from many starting points: `^\s*` takes
-    // quadratic time on blank lines, and so does an email that may start inside a long run.
+    // quadratic time on blank lines, and so does an email that may start inside a long run. A name is
+    // read once as a whole, after a look ahead for the keyword that it must contain.
     private static let detectors: [Detector] = [
         Detector(category: "Bearer token", pattern: #"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{16,}"#),
         Detector(category: "JWT-like token", pattern: #"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"#),
@@ -102,7 +103,7 @@ public enum SafeShare {
             pattern: #"(?<![\w.:+-])(?:\+?\d[\d ()-]{6,16}\d)(?![\w-])(?!\.\d)(?!:\d)"#,
             isPlausible: isPlausiblePhoneNumber
         ),
-        Detector(category: ".env secret", pattern: #"(?im)^\h*[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD|PRIVATE_KEY)[A-Z0-9_]*\h*=\h*["']?[^"'\s#]{6,}"#),
+        Detector(category: ".env secret", pattern: #"(?im)^\h*+(?=[A-Z0-9_]*?(?:API_KEY|TOKEN|SECRET|PASSWORD|PRIVATE_KEY))(?>[A-Z0-9_]+)\h*+=\h*["']?[^"'\s#]{6,}"#),
         Detector(category: "API key", pattern: #"(?i)\b(?:api[_-]?key|secret|token|password)\b\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{12,}"#),
         Detector(category: "JSON secret", pattern: #"(?i)"(?:api[_-]?key|apikey|(?:secret[_-]?)?access[_-]?key|access[_-]?token|auth[_-]?token|token|secret|client[_-]?secret|password|private[_-]?key)"\s*:\s*"[^"\s]{12,}""#),
         Detector(category: "API key", pattern: #"\b(?:sk|pk|ghp|gho|ghs|ghu|ghr|glpat|github_pat)[-_][A-Za-z0-9_=-]{16,}\b"#),
