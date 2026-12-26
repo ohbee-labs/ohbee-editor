@@ -248,7 +248,16 @@ final class EditorTextOperationCenter {
 
     func duplicateLineInActiveEditor() {
         guard let textView = textView as? SmartIndentingTextView else { return }
-        textView.triggerDuplicateLine()
+        textView.duplicateLine()
+    }
+
+    func moveLineInActiveEditor(up: Bool) {
+        guard let textView = textView as? SmartIndentingTextView else { return }
+        if up {
+            textView.moveLineUp()
+        } else {
+            textView.moveLineDown()
+        }
     }
 
     private func activeTextView(for store: EditorStore) -> NSTextView? {

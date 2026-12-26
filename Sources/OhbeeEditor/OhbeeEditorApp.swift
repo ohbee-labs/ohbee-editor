@@ -312,6 +312,8 @@ struct OhbeeEditorApp: App {
 
                 Button("Duplicate Line") { duplicateLineInActiveEditor() }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
+                Button("Move Line Up") { EditorTextOperationCenter.shared.moveLineInActiveEditor(up: true) }
+                Button("Move Line Down") { EditorTextOperationCenter.shared.moveLineInActiveEditor(up: false) }
             }
         }
     }

@@ -2309,6 +2309,52 @@ func testSafeShareFindingsCarryLineNumbers() throws {
     )
 }
 
+func testLineEditing() throws {
+    func applied(_ edit: LineEdit?, to text: String) throws -> (text: String, selected: String) {
+        let edit = try unwrap(edit, "An edit is expected for \(text.debugDescription).")
+        let result = (text as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+        try expect(NSMaxRange(edit.selection) <= result.utf16.count, "The selection should be inside the text.")
+        return (result, (result as NSString).substring(with: edit.selection))
+    }
+    func range(of part: String, in text: String) -> NSRange {
+        (text as NSString).range(of: part)
+    }
+
+    for lineBreak in ["\n", "\r\n", "\r"] {
+        func lines(_ items: String...) -> String { items.joined(separator: lineBreak) }
+        let open = lines("á👋", "b", "c")
+        let closed = open + lineBreak
+
+        var result = try applied(LineEditing.moveUp(in: open as NSString, selection: range(of: "c", in: open)), to: open)
+        try expect(result == (lines("á👋", "c", "b"), "c"), "Moving the last line up failed: \(result)")
+        result = try applied(LineEditing.moveUp(in: closed as NSString, selection: range(of: "b", in: closed)), to: closed)
+        try expect(result == (lines("b", "á👋", "c", ""), "b"), "Moving a line up failed: \(result)")
+        result = try applied(LineEditing.moveDown(in: open as NSString, selection: range(of: "b", in: open)), to: open)
+        try expect(result == (lines("á👋", "c", "b"), "b"), "Moving a line down to the end failed: \(result)")
+        let firstTwo = range(of: lines("á👋", "b", ""), in: closed)
+        result = try applied(LineEditing.moveDown(in: closed as NSString, selection: firstTwo), to: closed)
+        try expect(
+            result == (lines("c", "á👋", "b", ""), lines("á👋", "b", "")),
+            "Moving selected lines down failed: \(result)"
+        )
+        result = try applied(LineEditing.moveDown(in: open as NSString, selection: firstTwo), to: open)
+        try expect(result == (lines("c", "á👋", "b"), lines("á👋", "b")), "Moving lines past the end failed: \(result)")
+
+        result = try applied(LineEditing.duplicate(in: open as NSString, selection: range(of: "b", in: open)), to: open)
+        try expect(result == (lines("á👋", "b", "b", "c"), "b"), "Duplicating a line failed: \(result)")
+        result = try applied(LineEditing.duplicate(in: open as NSString, selection: range(of: "c", in: open)), to: open)
+        try expect(result == (lines("á👋", "b", "c", "c"), "c"), "Duplicating the last line failed: \(result)")
+
+        try expect(LineEditing.moveUp(in: open as NSString, selection: NSRange()) == nil, "The first line cannot move up.")
+        let last = range(of: "c", in: open)
+        try expect(LineEditing.moveDown(in: open as NSString, selection: last) == nil, "The last line cannot move down.")
+        try expect(LineEditing.moveDown(in: closed as NSString, selection: last) == nil, "The last line cannot move down.")
+    }
+
+    let empty = try applied(LineEditing.duplicate(in: "", selection: NSRange()), to: "")
+    try expect(empty == ("\n", ""), "Duplicating in an empty document should add a line.")
+}
+
 func testSaveKeepsFileEncoding() throws {
     let directory = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -3238,6 +3284,7 @@ let tests: [(String, () throws -> Void)] = [
     ("regex allows bounded repetition", testRegexAllowsBoundedRepetition),
     ("ambiguous regex stopped by deadline", testAmbiguousRegexIsStoppedByDeadline),
     ("safe share findings carry line numbers", testSafeShareFindingsCarryLineNumbers),
+    ("line editing", testLineEditing),
     ("save keeps file encoding", testSaveKeepsFileEncoding),
     ("save falls back to UTF-8", testSaveFallsBackToUTF8),
     ("save notices changes by other apps", testSaveNoticesChangesByOtherApps),

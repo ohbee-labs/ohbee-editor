@@ -648,7 +648,8 @@ final class SmartIndentingTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Arrow key events carry more flags than the modifiers the user holds down.
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
 
         // Cmd+Shift+D → duplicate current line
         if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "d" {
@@ -693,76 +694,26 @@ final class SmartIndentingTextView: NSTextView {
 
     // MARK: - Line Operations
 
-    func triggerDuplicateLine() { duplicateLine() }
-
-    private func duplicateLine() {
-        let ns = string as NSString
-        let cursorLoc = selectedRange().location
-        let lineRange = ns.lineRange(for: NSRange(location: min(cursorLoc, max(ns.length - 1, 0)), length: 0))
-        let lineText = ns.substring(with: lineRange)
-        let textToInsert: String
-        let insertionPoint: Int
-        if lineText.hasSuffix("\n") {
-            textToInsert = lineText
-            insertionPoint = NSMaxRange(lineRange)
-        } else {
-            textToInsert = "\n" + lineText
-            insertionPoint = NSMaxRange(lineRange)
-        }
-        undoManager?.beginUndoGrouping()
-        insertText(textToInsert, replacementRange: NSRange(location: insertionPoint, length: 0))
-        undoManager?.endUndoGrouping()
-        let offset = cursorLoc - lineRange.location
-        let newLoc = insertionPoint + (lineText.hasSuffix("\n") ? 0 : 1) + offset
-        setSelectedRange(NSRange(location: min(newLoc, (string as NSString).length), length: 0))
+    func duplicateLine() {
+        apply(LineEditing.duplicate(in: string as NSString, selection: selectedRange()))
     }
 
-    private func moveLineUp() {
-        let ns = string as NSString
-        let sel = selectedRange()
-        let curLineRange = ns.lineRange(for: NSRange(location: min(sel.location, max(ns.length - 1, 0)), length: 0))
-        guard curLineRange.location > 0 else { return }
-        let prevLineRange = ns.lineRange(for: NSRange(location: curLineRange.location - 1, length: 0))
-        let curLine = ns.substring(with: curLineRange)
-        let prevLine = ns.substring(with: prevLineRange)
-        let combinedRange = NSRange(location: prevLineRange.location, length: prevLineRange.length + curLineRange.length)
-        let swapped: String
-        if curLine.hasSuffix("\n") {
-            swapped = curLine + prevLine
-        } else {
-            swapped = curLine + "\n" + String(prevLine.dropLast())
-        }
-        undoManager?.beginUndoGrouping()
-        insertText(swapped, replacementRange: combinedRange)
-        undoManager?.endUndoGrouping()
-        let offset = sel.location - curLineRange.location
-        let newLoc = prevLineRange.location + offset
-        setSelectedRange(NSRange(location: min(newLoc, (string as NSString).length), length: 0))
+    func moveLineUp() {
+        apply(LineEditing.moveUp(in: string as NSString, selection: selectedRange()))
     }
 
-    private func moveLineDown() {
-        let ns = string as NSString
-        let sel = selectedRange()
-        let curLineRange = ns.lineRange(for: NSRange(location: min(sel.location, max(ns.length - 1, 0)), length: 0))
-        let nextStart = NSMaxRange(curLineRange)
-        guard nextStart < ns.length else { return }
-        let nextLineRange = ns.lineRange(for: NSRange(location: nextStart, length: 0))
-        let curLine = ns.substring(with: curLineRange)
-        let nextLine = ns.substring(with: nextLineRange)
-        let combinedRange = NSRange(location: curLineRange.location, length: curLineRange.length + nextLineRange.length)
-        let swapped: String
-        if nextLine.hasSuffix("\n") {
-            swapped = nextLine + curLine
-        } else {
-            swapped = nextLine + "\n" + String(curLine.dropLast())
-        }
+    func moveLineDown() {
+        apply(LineEditing.moveDown(in: string as NSString, selection: selectedRange()))
+    }
+
+    private func apply(_ edit: LineEdit?) {
+        guard isEditable, let edit else { return }
+
         undoManager?.beginUndoGrouping()
-        insertText(swapped, replacementRange: combinedRange)
+        insertText(edit.replacement, replacementRange: edit.range)
         undoManager?.endUndoGrouping()
-        let movedLineStart = curLineRange.location + nextLineRange.length
-        let offset = sel.location - curLineRange.location
-        let newLoc = movedLineStart + offset
-        setSelectedRange(NSRange(location: min(newLoc, (string as NSString).length), length: 0))
+        setSelectedRange(edit.selection)
+        scrollRangeToVisible(edit.selection)
     }
 
     private func deleteColumnRanges() {
