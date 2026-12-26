@@ -133,6 +133,8 @@ After installing, Ohbee Editor appears as an option in **Get Info → Open With*
 | `⌘⇧T` | Reopen closed file |
 | `⌘F` | Find |
 | `⌘⌥F` | Find and Replace |
+| `⌘G` / `⌘⇧G` | Find next / previous |
+| `Esc` in the search bar | Close it and return to the text |
 | `⌘⇧J` | Format JSON |
 | `⌘⇧M` | Minify JSON |
 | `⌘⇧K` | Clean AI Output |

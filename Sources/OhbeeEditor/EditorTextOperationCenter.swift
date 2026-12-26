@@ -169,6 +169,19 @@ final class EditorTextOperationCenter {
         applyTransform(named: name, store: store, transform: transform)
     }
 
+    func focusEditor(for store: EditorStore) {
+        guard let textView = activeTextView(for: store) else { return }
+        textView.window?.makeFirstResponder(textView)
+    }
+
+    /// Goes to the match after or before the selection, as Find Next does in other Mac apps.
+    func selectAdjacentSearchMatch(forward: Bool, store: EditorStore) {
+        guard let textView = activeTextView(for: store) else { return }
+        finalizeMarkedText(in: textView)
+        store.selectMatch(forward: forward, from: textView.selectedRange())
+        selectCurrentSearchMatch(store: store)
+    }
+
     func selectCurrentSearchMatch(store: EditorStore) {
         guard
             let textView = activeTextView(for: store),
@@ -192,10 +205,19 @@ final class EditorTextOperationCenter {
         }
 
         finalizeMarkedText(in: textView)
-        guard
-            let range = store.currentSearchMatchRange
-        else {
-            store.replaceCurrentMatch()
+        // After a tab change or a click the selection can be elsewhere. Replace only what the user
+        // sees selected; otherwise go to the next match first.
+        let selection = textView.selectedRange()
+        if store.currentSearchMatchRange != selection {
+            store.selectMatch(forward: true, from: NSRange(location: selection.location, length: 0))
+        }
+        guard let range = store.currentSearchMatchRange else {
+            store.reportOperationStatus("Search results are updating.", tone: .warning)
+            return
+        }
+        guard range == selection else {
+            selectCurrentSearchMatch(store: store)
+            store.reportOperationStatus("Selected the next match. Replace again to change it.")
             return
         }
 
@@ -214,7 +236,10 @@ final class EditorTextOperationCenter {
         }
 
         store.reportOperationStatus("Replaced 1 match.")
-        store.requestSearchSelectionAfterEvaluation()
+        // Continue after the new text, which may contain the searched text itself. An empty match
+        // such as `^` is still at the same place, so go past it.
+        let end = range.location + (replacement as NSString).length
+        store.requestSearchSelectionAfterEvaluation(from: range.length == 0 ? end + 1 : end)
     }
 
     func replaceAllSearchMatches(store: EditorStore) {

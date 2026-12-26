@@ -96,6 +96,8 @@ public final class EditorStore: ObservableObject {
     private var inFlightFileAccessCounts: [URL: Int] = [:]
     private var recentFileBookmarks: [String: Data]
     private var cachedSearchRanges: [NSRange] = []
+    /// True from an edit or a new query until its results are in.
+    public private(set) var isSearchUpdating = false
     private var searchEvaluationGeneration = 0
     private var pendingSearchEvaluation: DispatchWorkItem?
     private var pendingSearchCancellation: SearchEvaluationCancellation?
@@ -342,7 +344,8 @@ public final class EditorStore: ObservableObject {
         }
 
         selectedDocumentID = id
-        scheduleSearchEvaluation(resetCurrentIndex: true)
+        // Coming back to a tab must not move its caret to the first match.
+        scheduleSearchEvaluation(resetCurrentIndex: true, selectOnCompletion: false)
         saveSession()
     }
 
@@ -1132,13 +1135,6 @@ public final class EditorStore: ObservableObject {
 
     public func updateSearchQuery(_ query: String) {
         searchOptions.query = query
-        guard !(selectedDocument?.isLargeFile == true) else {
-            currentMatchIndex = nil
-            if !query.isEmpty {
-                setStatus("Search is not available for large files.", tone: .warning)
-            }
-            return
-        }
         scheduleSearchEvaluation(resetCurrentIndex: true, selectOnCompletion: true)
     }
 
@@ -1148,43 +1144,44 @@ public final class EditorStore: ObservableObject {
 
     public func setRegexSearchEnabled(_ enabled: Bool) {
         searchOptions.usesRegex = enabled
-        guard !(selectedDocument?.isLargeFile == true) else {
-            currentMatchIndex = nil
-            return
-        }
         scheduleSearchEvaluation(resetCurrentIndex: true, selectOnCompletion: true)
     }
 
     public func setCaseSensitiveSearchEnabled(_ enabled: Bool) {
         searchOptions.isCaseSensitive = enabled
-        guard !(selectedDocument?.isLargeFile == true) else {
-            currentMatchIndex = nil
-            return
-        }
         scheduleSearchEvaluation(resetCurrentIndex: true, selectOnCompletion: true)
     }
 
     public func setWholeWordSearchEnabled(_ enabled: Bool) {
         searchOptions.isWholeWord = enabled
-        guard !(selectedDocument?.isLargeFile == true) else {
-            currentMatchIndex = nil
-            return
-        }
         scheduleSearchEvaluation(resetCurrentIndex: true, selectOnCompletion: true)
     }
 
-    public func selectNextMatch() {
-        guard !(selectedDocument?.isLargeFile == true) else { return }
+    /// Selects the match after or before `selection`, going around at the ends.
+    public func selectMatch(forward: Bool, from selection: NSRange) {
         guard !cachedSearchRanges.isEmpty else { currentMatchIndex = nil; return }
-        currentMatchIndex = ((currentMatchIndex ?? -1) + 1) % cachedSearchRanges.count
+        let count = cachedSearchRanges.count
+        if let currentMatchIndex, cachedSearchRanges[currentMatchIndex] == selection {
+            self.currentMatchIndex = (currentMatchIndex + (forward ? 1 : count - 1)) % count
+        } else if forward {
+            let end = NSMaxRange(selection)
+            currentMatchIndex = firstMatchIndex { $0.location >= end } % count
+        } else {
+            currentMatchIndex = (firstMatchIndex { NSMaxRange($0) > selection.location } + count - 1) % count
+        }
         updateCachedSearchSummaryIndex()
     }
 
-    public func selectPreviousMatch() {
-        guard !(selectedDocument?.isLargeFile == true) else { return }
-        guard !cachedSearchRanges.isEmpty else { currentMatchIndex = nil; return }
-        currentMatchIndex = ((currentMatchIndex ?? 0) - 1 + cachedSearchRanges.count) % cachedSearchRanges.count
-        updateCachedSearchSummaryIndex()
+    /// The matches are in text order, so a condition that stays true once it holds can be found by
+    /// halving. Returns the number of matches when it never holds.
+    private func firstMatchIndex(where condition: (NSRange) -> Bool) -> Int {
+        var low = 0
+        var high = cachedSearchRanges.count
+        while low < high {
+            let middle = (low + high) / 2
+            if condition(cachedSearchRanges[middle]) { high = middle } else { low = middle + 1 }
+        }
+        return low
     }
 
     public func replaceCurrentMatch() {
@@ -1360,11 +1357,17 @@ public final class EditorStore: ObservableObject {
         scheduleSearchEvaluation(resetCurrentIndex: false)
     }
 
-    public func requestSearchSelectionAfterEvaluation() {
-        scheduleSearchEvaluation(resetCurrentIndex: false, selectOnCompletion: true)
+    /// Selects a match once the results are up to date: the first one at or after `location`, or
+    /// the current one.
+    public func requestSearchSelectionAfterEvaluation(from location: Int? = nil) {
+        scheduleSearchEvaluation(resetCurrentIndex: false, selectOnCompletion: true, selectionStart: location)
     }
 
-    private func scheduleSearchEvaluation(resetCurrentIndex: Bool, selectOnCompletion: Bool? = nil) {
+    private func scheduleSearchEvaluation(
+        resetCurrentIndex: Bool,
+        selectOnCompletion: Bool? = nil,
+        selectionStart: Int? = nil
+    ) {
         pendingSearchEvaluation?.cancel()
         pendingSearchCancellation?.cancel()
         searchEvaluationGeneration += 1
@@ -1374,11 +1377,18 @@ public final class EditorStore: ObservableObject {
         // produced them. Invalidate synchronously before the debounced evaluation starts.
         cachedSearchRanges = []
         currentMatchIndex = nil
+        isSearchUpdating = false
         searchSummary = SearchSummary(matchCount: 0, currentMatchIndex: nil)
-        guard let document = selectedDocument, !document.isLargeFile, !searchOptions.query.isEmpty else {
+        guard let document = selectedDocument, !searchOptions.query.isEmpty else {
             return
         }
 
+        guard !document.isLargeFile else {
+            searchSummary.errorMessage = "Search is off for files over \(LargeFilePolicy.normalByteLimit / 1_048_576) MB"
+            return
+        }
+
+        isSearchUpdating = true
         let documentID = document.id
         let text = document.text
         let options = searchOptions
@@ -1398,9 +1408,13 @@ public final class EditorStore: ObservableObject {
                       generation == self.searchEvaluationGeneration,
                       self.selectedDocumentID == documentID,
                       Self.hasSameSearchCriteria(self.searchOptions, options) else { return }
+                self.isSearchUpdating = false
                 self.cachedSearchRanges = evaluation.ranges
                 self.currentMatchIndex = evaluation.summary.currentMatchIndex
                 self.searchSummary = evaluation.summary
+                if let selectionStart {
+                    self.selectMatch(forward: true, from: NSRange(location: selectionStart, length: 0))
+                }
                 if shouldSelectOnCompletion, evaluation.summary.currentMatchIndex != nil {
                     self.searchSelectionRequest &+= 1
                 }

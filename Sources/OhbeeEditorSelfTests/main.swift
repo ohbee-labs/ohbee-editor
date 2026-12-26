@@ -244,11 +244,11 @@ func testSearchSummaryAndNavigation() throws {
     store.updateSearchQuery("xin")
     RunLoop.main.run(until: Date().addingTimeInterval(0.2))
     try expect(store.searchSummary.currentMatchIndex == 0, "A new query should start at the first match.")
-    store.selectNextMatch()
+    store.selectMatch(forward: true, from: store.currentSearchMatchRange ?? NSRange())
     try expect(store.searchSummary.currentMatchIndex == 1, "Next match should advance.")
-    store.selectNextMatch()
+    store.selectMatch(forward: true, from: store.currentSearchMatchRange ?? NSRange())
     try expect(store.searchSummary.currentMatchIndex == 0, "Next match should wrap to the first match.")
-    store.selectPreviousMatch()
+    store.selectMatch(forward: false, from: store.currentSearchMatchRange ?? NSRange())
     try expect(store.searchSummary.currentMatchIndex == 1, "Previous match should wrap backwards.")
 }
 
@@ -637,6 +637,56 @@ func testNoteNamesAndTabNavigation() throws {
     try expect(note.noteSummary == "Note 4: first line", "Got \(note.noteSummary).")
     note.text = String(repeating: "é", count: 5_000)
     try expect(note.noteSummary == "Note 4: " + String(repeating: "é", count: 60) + "…", "A long line should be cut.")
+}
+
+func testFindNextStartsAtTheSelection() throws {
+    var document = EditorDocument.scratch(index: 1)
+    document.text = "ab ab ab"  // matches at 0, 3, and 6
+    let store = EditorStore(documents: [document], sessionStore: NoopSessionStore())
+    store.updateSearchQuery("ab")
+    try waitUntil("The search should finish.") { store.searchSummary.matchCount == 3 }
+
+    let steps: [(from: NSRange, forward: Bool, index: Int)] = [
+        (NSRange(location: 0, length: 0), true, 0),
+        (NSRange(location: 0, length: 2), true, 1),
+        (NSRange(location: 4, length: 0), true, 2),
+        (NSRange(location: 8, length: 0), true, 0),
+        (NSRange(location: 8, length: 0), false, 2),
+        (NSRange(location: 3, length: 2), false, 0),
+        (NSRange(location: 0, length: 0), false, 2)
+    ]
+    for step in steps {
+        store.selectMatch(forward: step.forward, from: step.from)
+        try expect(
+            store.currentMatchIndex == step.index,
+            "From \(step.from), forward \(step.forward): expected \(step.index), got \(String(describing: store.currentMatchIndex))."
+        )
+        try expect(store.searchSummary.currentMatchIndex == step.index, "The shown position should follow.")
+    }
+
+    store.requestSearchSelectionAfterEvaluation(from: 4)
+    try waitUntil("The search should finish again.") { store.searchSummary.matchCount == 3 }
+    try expect(store.currentMatchIndex == 2, "After a replacement the search should go on from there.")
+
+    // Empty matches equal an empty selection, so the position alone would never advance.
+    store.setRegexSearchEnabled(true)
+    store.updateSearchQuery("(?=ab)")
+    try waitUntil("The regex search should finish.") { store.searchSummary.matchCount == 3 }
+    for index in [1, 2, 0] {
+        store.selectMatch(forward: true, from: try unwrap(store.currentSearchMatchRange, "A match should be selected."))
+        try expect(store.currentMatchIndex == index, "Find Next should advance over empty matches.")
+    }
+}
+
+func testSearchExplainsThatLargeFilesAreSkipped() throws {
+    var document = EditorDocument.scratch(index: 1)
+    document.text = "ab"
+    document.isLargeFile = true
+    let store = EditorStore(documents: [document], sessionStore: NoopSessionStore())
+    store.updateSearchQuery("ab")
+    try expect(store.searchSummary.displayText.contains("10 MB"), "\"No matches\" would be wrong for a file that is not searched.")
+    store.updateSearchQuery("")
+    try expect(store.searchSummary.errorMessage == nil, "An empty query needs no message.")
 }
 
 func testSearchIgnoresMatchesPastTheEnd() throws {
@@ -3314,6 +3364,8 @@ let tests: [(String, () throws -> Void)] = [
     ("regex safety limits", testRegexSafetyLimits),
     ("whole-word large literal input", testWholeWordLargeLiteralInput),
     ("note names and tab navigation", testNoteNamesAndTabNavigation),
+    ("find next starts at the selection", testFindNextStartsAtTheSelection),
+    ("search explains that large files are skipped", testSearchExplainsThatLargeFilesAreSkipped),
     ("search ignores matches past the end", testSearchIgnoresMatchesPastTheEnd),
     ("pending input is committed", testPendingInputIsCommittedBeforeTextIsUsed),
     ("editor store caches search evaluation", testEditorStoreCachesSearchEvaluation),

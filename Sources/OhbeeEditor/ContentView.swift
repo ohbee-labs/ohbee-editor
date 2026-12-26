@@ -198,7 +198,11 @@ struct ContentView: View {
             .frame(minWidth: 120, maxWidth: .infinity, alignment: .leading)
 
             Button {
-                isSearchVisible.toggle()
+                if isSearchVisible {
+                    closeSearch()
+                } else {
+                    isSearchVisible = true
+                }
             } label: {
                 Image(systemName: "magnifyingglass")
                     .accessibilityLabel("Find and Replace")
@@ -257,22 +261,21 @@ struct ContentView: View {
                     store.updateSearchQuery(query)
                 }
             ), focusRequest: searchFocusRequest, onNext: {
-                store.selectNextMatch()
-                selectCurrentSearchMatch()
+                EditorTextOperationCenter.shared.selectAdjacentSearchMatch(forward: true, store: store)
             }, onPrevious: {
-                store.selectPreviousMatch()
-                selectCurrentSearchMatch()
-            })
+                EditorTextOperationCenter.shared.selectAdjacentSearchMatch(forward: false, store: store)
+            }, onCancel: closeSearch)
             .frame(width: 180)
 
             Text(store.searchSummary.displayText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .frame(width: 72, alignment: .leading)
+                .lineLimit(1)
+                .frame(minWidth: 72, maxWidth: 240, alignment: .leading)
+                .help(store.searchSummary.displayText)
 
             Button {
-                store.selectPreviousMatch()
-                selectCurrentSearchMatch()
+                EditorTextOperationCenter.shared.selectAdjacentSearchMatch(forward: false, store: store)
             } label: {
                 Image(systemName: "chevron.up")
                     .accessibilityLabel("Previous Match")
@@ -281,8 +284,7 @@ struct ContentView: View {
             .disabled(store.searchSummary.matchCount == 0)
 
             Button {
-                store.selectNextMatch()
-                selectCurrentSearchMatch()
+                EditorTextOperationCenter.shared.selectAdjacentSearchMatch(forward: true, store: store)
             } label: {
                 Image(systemName: "chevron.down")
                     .accessibilityLabel("Next Match")
@@ -339,11 +341,9 @@ struct ContentView: View {
             .toggleStyle(.checkbox)
             .font(.caption)
 
-            Spacer()
+            Spacer(minLength: 0)
 
-            Button {
-                isSearchVisible = false
-            } label: {
+            Button(action: closeSearch) {
                 Image(systemName: "xmark")
                     .accessibilityLabel("Close Find and Replace")
             }
@@ -352,9 +352,15 @@ struct ContentView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(.bar)
+        .onExitCommand(perform: closeSearch)
         .onChange(of: store.searchSelectionRequest) { _ in
             selectCurrentSearchMatch()
         }
+    }
+
+    private func closeSearch() {
+        isSearchVisible = false
+        EditorTextOperationCenter.shared.focusEditor(for: store)
     }
 
     @ViewBuilder
@@ -368,8 +374,8 @@ struct ContentView: View {
                     document: document,
                     text: store.textBinding(for: document.id),
                     searchOptions: store.searchOptions,
-                    currentSearchMatchIndex: store.currentMatchIndex,
-                    searchMatchRanges: store.searchMatchRanges,
+                    currentSearchMatchIndex: isSearchVisible ? store.currentMatchIndex : nil,
+                    searchMatchRanges: isSearchVisible ? store.searchMatchRanges : [],
                     onSaveAs: saveAs,
                     onRecover: { recoverText(for: document) },
                     onFileDrop: { urls in

@@ -6,9 +6,10 @@ struct SearchTextField: NSViewRepresentable {
     let focusRequest: Int
     let onNext: () -> Void
     let onPrevious: () -> Void
+    let onCancel: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, onNext: onNext, onPrevious: onPrevious)
+        Coordinator(text: $text, onNext: onNext, onPrevious: onPrevious, onCancel: onCancel)
     }
 
     func makeNSView(context: Context) -> NSTextField {
@@ -28,6 +29,7 @@ struct SearchTextField: NSViewRepresentable {
         context.coordinator.text = $text
         context.coordinator.onNext = onNext
         context.coordinator.onPrevious = onPrevious
+        context.coordinator.onCancel = onCancel
 
         if textField.stringValue != text {
             textField.stringValue = text
@@ -56,12 +58,19 @@ struct SearchTextField: NSViewRepresentable {
         var text: Binding<String>
         var onNext: () -> Void
         var onPrevious: () -> Void
+        var onCancel: () -> Void
         var lastFocusRequest = 0
 
-        init(text: Binding<String>, onNext: @escaping () -> Void, onPrevious: @escaping () -> Void) {
+        init(
+            text: Binding<String>,
+            onNext: @escaping () -> Void,
+            onPrevious: @escaping () -> Void,
+            onCancel: @escaping () -> Void
+        ) {
             self.text = text
             self.onNext = onNext
             self.onPrevious = onPrevious
+            self.onCancel = onCancel
         }
 
         func controlTextDidChange(_ notification: Notification) {
@@ -74,6 +83,11 @@ struct SearchTextField: NSViewRepresentable {
             textView: NSTextView,
             doCommandBy commandSelector: Selector
         ) -> Bool {
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)), !textView.hasMarkedText() {
+                onCancel()
+                return true
+            }
+
             guard commandSelector == #selector(NSResponder.insertNewline(_:)) else {
                 return false
             }

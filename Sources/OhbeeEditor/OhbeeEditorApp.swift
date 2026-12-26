@@ -172,6 +172,12 @@ struct OhbeeEditorApp: App {
                 }
                 .keyboardShortcut("f", modifiers: [.command, .option])
 
+                Button("Find Next") { findAdjacent(forward: true) }
+                    .keyboardShortcut("g", modifiers: .command)
+
+                Button("Find Previous") { findAdjacent(forward: false) }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+
                 Divider()
 
                 Button("Command Palette...") {
@@ -342,6 +348,17 @@ struct OhbeeEditorApp: App {
 
     private func apply(_ name: String, _ transform: @escaping (String) -> TextTransformResult) {
         EditorTextOperationCenter.shared.applyTransform(named: name, store: store, transform: transform)
+    }
+
+    private func findAdjacent(forward: Bool) {
+        // The search bar explains why there is nothing to go to.
+        guard store.searchSummary.matchCount > 0 || store.isSearchUpdating else {
+            isSearchVisible = true
+            searchFocusRequest &+= 1
+            return
+        }
+
+        EditorTextOperationCenter.shared.selectAdjacentSearchMatch(forward: forward, store: store)
     }
 
     private func openExternalFiles(_ urls: [URL]) {
