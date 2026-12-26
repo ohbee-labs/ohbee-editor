@@ -3,7 +3,10 @@ APP           = Ohbee\ Editor.app
 BUNDLE        = $(APP)/Contents
 VERSION       = 1.1.10
 LSREGISTER    = /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-DEVELOPER_ID ?= "Developer ID Application: Your Name (XXXXXXXXXX)"
+LOGO          = Sources/OhbeeEditor/Resources/logo.png
+ICONSET       = .build/AppIcon.iconset
+NOTARY_ZIP    = .build/OhbeeEditor-notarize.zip
+DEVELOPER_ID ?= Developer ID Application: Your Name (XXXXXXXXXX)
 
 .PHONY: check-toolchain build test selftest bundle run dev install install-dev clean icon codesign notarize check-version
 
@@ -36,22 +39,7 @@ bundle: build
 	cp .build/release/$(BINARY) $(BUNDLE)/MacOS/$(BINARY)
 	cp Support/Info.plist $(BUNDLE)/Info.plist
 	cp Sources/OhbeeEditor/Resources/logo.png $(BUNDLE)/Resources/
-	@if [ -f Support/AppIcon.icns ]; then \
-	  cp Support/AppIcon.icns $(BUNDLE)/Resources/AppIcon.icns; \
-	elif [ -f Sources/OhbeeEditor/Resources/logo.png ]; then \
-	  mkdir -p /tmp/AppIcon.iconset; \
-	  sips -z 16 16     Sources/OhbeeEditor/Resources/logo.png --out /tmp/AppIcon.iconset/icon_16x16.png >/dev/null; \
-	  sips -z 32 32     Sources/OhbeeEditor/Resources/logo.png --out /tmp/AppIcon.iconset/icon_16x16@2x.png >/dev/null; \
-	  sips -z 32 32     Sources/OhbeeEditor/Resources/logo.png --out /tmp/AppIcon.iconset/icon_32x32.png >/dev/null; \
-	  sips -z 64 64     Sources/OhbeeEditor/Resources/logo.png --out /tmp/AppIcon.iconset/icon_32x32@2x.png >/dev/null; \
-	  sips -z 128 128   Sources/OhbeeEditor/Resources/logo.png --out /tmp/AppIcon.iconset/icon_128x128.png >/dev/null; \
-	  sips -z 256 256   Sources/OhbeeEditor/Resources/logo.png --out /tmp/AppIcon.iconset/icon_128x128@2x.png >/dev/null; \
-	  sips -z 256 256   Sources/OhbeeEditor/Resources/logo.png --out /tmp/AppIcon.iconset/icon_256x256.png >/dev/null; \
-	  sips -z 512 512   Sources/OhbeeEditor/Resources/logo.png --out /tmp/AppIcon.iconset/icon_256x256@2x.png >/dev/null; \
-	  sips -z 512 512   Sources/OhbeeEditor/Resources/logo.png --out /tmp/AppIcon.iconset/icon_512x512.png >/dev/null; \
-	  sips -z 1024 1024 Sources/OhbeeEditor/Resources/logo.png --out /tmp/AppIcon.iconset/icon_512x512@2x.png >/dev/null; \
-	  iconutil -c icns /tmp/AppIcon.iconset -o $(BUNDLE)/Resources/AppIcon.icns; \
-	fi
+	cp Support/AppIcon.icns $(BUNDLE)/Resources/AppIcon.icns
 	@if [ -d .build/release/OhbeeEditor_OhbeeEditor.bundle ]; then \
 	  cp -R .build/release/OhbeeEditor_OhbeeEditor.bundle $(BUNDLE)/Resources/; \
 	fi
@@ -77,39 +65,37 @@ install-dev: bundle
 	$(LSREGISTER) -f "/Applications/Ohbee Editor.app"
 	@echo "Installed unsigned development app (App Sandbox is not active)."
 
+# Works in .build and not in /tmp, where another user of the same Mac could prepare the folder.
 icon:
-	mkdir -p /tmp/OhbeeAppIcon.iconset
-	sips -z 16   16   Sources/OhbeeEditor/Resources/logo.png --out /tmp/OhbeeAppIcon.iconset/icon_16x16.png      >/dev/null
-	sips -z 32   32   Sources/OhbeeEditor/Resources/logo.png --out /tmp/OhbeeAppIcon.iconset/icon_16x16@2x.png   >/dev/null
-	sips -z 32   32   Sources/OhbeeEditor/Resources/logo.png --out /tmp/OhbeeAppIcon.iconset/icon_32x32.png      >/dev/null
-	sips -z 64   64   Sources/OhbeeEditor/Resources/logo.png --out /tmp/OhbeeAppIcon.iconset/icon_32x32@2x.png   >/dev/null
-	sips -z 128  128  Sources/OhbeeEditor/Resources/logo.png --out /tmp/OhbeeAppIcon.iconset/icon_128x128.png    >/dev/null
-	sips -z 256  256  Sources/OhbeeEditor/Resources/logo.png --out /tmp/OhbeeAppIcon.iconset/icon_128x128@2x.png >/dev/null
-	sips -z 256  256  Sources/OhbeeEditor/Resources/logo.png --out /tmp/OhbeeAppIcon.iconset/icon_256x256.png    >/dev/null
-	sips -z 512  512  Sources/OhbeeEditor/Resources/logo.png --out /tmp/OhbeeAppIcon.iconset/icon_256x256@2x.png >/dev/null
-	sips -z 512  512  Sources/OhbeeEditor/Resources/logo.png --out /tmp/OhbeeAppIcon.iconset/icon_512x512.png    >/dev/null
-	sips -z 1024 1024 Sources/OhbeeEditor/Resources/logo.png --out /tmp/OhbeeAppIcon.iconset/icon_512x512@2x.png >/dev/null
-	iconutil -c icns /tmp/OhbeeAppIcon.iconset -o Support/AppIcon.icns
-	rm -rf /tmp/OhbeeAppIcon.iconset
-	@echo "Generated Support/AppIcon.icns — commit it to skip on-the-fly generation during bundle."
+	@sips -g pixelWidth $(LOGO) | grep -q "pixelWidth: [0-9]" || { echo "Cannot read $(LOGO)"; exit 1; }
+	mkdir -p $(ICONSET)
+	@set -e; for size in 16 32 128 256 512; do \
+	  double=$$((size * 2)); \
+	  sips -z $$size $$size $(LOGO) --out $(ICONSET)/icon_$${size}x$${size}.png >/dev/null; \
+	  sips -z $$double $$double $(LOGO) --out $(ICONSET)/icon_$${size}x$${size}@2x.png >/dev/null; \
+	done
+	iconutil -c icns $(ICONSET) -o Support/AppIcon.icns
+	@echo "Generated Support/AppIcon.icns. Commit it, because the bundle uses it."
 
 # Sign with hardened runtime (required for notarization).
 # Set DEVELOPER_ID before calling: make codesign DEVELOPER_ID="Developer ID Application: You (TEAMID)"
+# The app has no nested code. --deep would only hide code that got in by mistake.
 codesign: bundle
-	codesign --deep --force --options runtime \
+	codesign --force --options runtime \
 	  --entitlements Support/Entitlements.plist \
-	  --sign $(DEVELOPER_ID) \
-	  "$(APP)"
+	  --sign "$(DEVELOPER_ID)" \
+	  $(APP)
 	@echo "Signed: $(APP)"
-	@echo "Verify: codesign --verify --deep --strict \"$(APP)\""
+	codesign --verify --strict $(APP)
 
-# Submit for Apple notarization then staple the ticket.
+# Submit for Apple notarization then staple the ticket. The tool accepts a zip, not an app folder.
 # Requires 'notarytool-profile' stored in Keychain (xcrun notarytool store-credentials).
 notarize: codesign
-	xcrun notarytool submit "$(APP)" \
+	ditto -c -k --keepParent $(APP) $(NOTARY_ZIP)
+	xcrun notarytool submit $(NOTARY_ZIP) \
 	  --keychain-profile "notarytool-profile" \
 	  --wait
-	xcrun stapler staple "$(APP)"
+	xcrun stapler staple $(APP)
 	@echo "Notarized and stapled: $(APP)"
 
 # Version numbers live in three files. Catch drift before tagging a release.

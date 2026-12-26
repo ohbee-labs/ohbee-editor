@@ -662,7 +662,7 @@ Items dropped or deferred:
 
 ### Distribution Prep
 
-- `make icon`: generates `Support/AppIcon.icns` from `logo.png` via `sips` + `iconutil`. Run once; commit the .icns for faster bundles.
+- `make icon`: generates `Support/AppIcon.icns` from `logo.png` via `sips` + `iconutil`. Commit the .icns, because bundling uses it.
 - `make codesign`: signs the `.app` bundle with hardened runtime using `DEVELOPER_ID` env var and `Support/Entitlements.plist`.
 - `make notarize`: submits to Apple notarization via `xcrun notarytool` (requires `notarytool-profile` in Keychain) then staples the ticket.
 - `Support/Entitlements.plist`: minimal empty-dict entitlements; no sandbox, no special capabilities.
