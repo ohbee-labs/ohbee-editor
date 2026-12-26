@@ -80,8 +80,10 @@ struct HighlightedTextEditor: NSViewRepresentable {
         textView.insertionPointColor = isReadOnly ? .clear : .controlAccentColor
         textView.textContainerInset = NSSize(width: 10, height: 10)
         textView.isVerticallyResizable = true
-        textView.configureWordWrap(wordWrap, in: scrollView)
         textView.string = text
+        textView.updateLayoutStrategy()
+        textView.configureWordWrap(wordWrap, in: scrollView)
+        context.coordinator.syncedText = text
 
         scrollView.documentView = textView
         context.coordinator.scrollView = scrollView
@@ -149,11 +151,11 @@ struct HighlightedTextEditor: NSViewRepresentable {
 
         if wordWrapChanged {
             textView.configureWordWrap(wordWrap, in: scrollView)
-            textView.invalidateEditorLayout()
+            textView.refreshAfterWordWrapChange()
             DispatchQueue.main.async {
                 guard textView.enclosingScrollView === scrollView else { return }
                 textView.configureWordWrap(wordWrap, in: scrollView)
-                textView.invalidateEditorLayout()
+                textView.refreshAfterWordWrapChange()
                 scrollView.verticalRulerView?.needsDisplay = true
             }
         }
@@ -177,10 +179,14 @@ struct HighlightedTextEditor: NSViewRepresentable {
             context.coordinator.applyHighlighting(to: textView)
         }
 
-        if textView.string != text {
+        // Comparing with the last exchanged value is instant when nothing changed, because both are
+        // the same string in memory. Reading and comparing the whole view content is not.
+        if context.coordinator.syncedText != text {
             let selectedRanges = textView.selectedRanges
             context.coordinator.isApplyingExternalText = true
             textView.string = text
+            textView.updateLayoutStrategy()
+            context.coordinator.syncedText = text
             let textLength = (text as NSString).length
             let validRanges = selectedRanges.filter { NSMaxRange($0.rangeValue) <= textLength }
             textView.selectedRanges = validRanges.isEmpty
@@ -191,9 +197,11 @@ struct HighlightedTextEditor: NSViewRepresentable {
             // an out-of-bounds exception.
             textView.undoManager?.removeAllActions()
             context.coordinator.applyHighlighting(to: textView)
-        } else if languageChanged || searchChanged || context.coordinator.needsHighlighting {
+        } else if languageChanged || context.coordinator.needsHighlighting {
             // A long text has colors of the old language in every part that was scrolled through.
             context.coordinator.applyHighlighting(to: textView, clearsWholeText: languageChanged)
+        } else if searchChanged {
+            context.coordinator.applySearchHighlights(to: textView)
         }
 
         if documentChanged {
@@ -223,6 +231,8 @@ struct HighlightedTextEditor: NSViewRepresentable {
         var language: EditorLanguage = .plainText
         var documentID: EditorDocument.ID?
         var isApplyingExternalText = false
+        /// The value last passed between the text view and the store, in either direction.
+        var syncedText = ""
         var isLargeFile: Bool = false
         var fontSize: CGFloat = NSFont.systemFontSize
         var wordWrap: Bool = true
@@ -299,7 +309,9 @@ struct HighlightedTextEditor: NSViewRepresentable {
             }
 
             highlightedRange = nil
-            text.wrappedValue = textView.string
+            let newText = textView.nativeStringCopy()
+            syncedText = newText
+            text.wrappedValue = newText
             scheduleHighlighting(to: textView)
         }
 
@@ -355,18 +367,18 @@ struct HighlightedTextEditor: NSViewRepresentable {
             pendingHighlight = nil
         }
 
-        private func applySearchHighlights(to textView: NSTextView) {
-            guard let storage = textView.textStorage else { return }
+        func applySearchHighlights(to textView: NSTextView) {
+            // Temporary attributes only affect drawing. Attributes in the text storage would make
+            // AppKit lay out the text again for every search and every key press.
+            guard let layoutManager = textView.layoutManager else { return }
 
             let source = textView.string as NSString
             let fullRange = NSRange(location: 0, length: source.length)
             let shouldLimitSearchHighlights = isLargeFile || source.length > 300_000
             let limitedRange = shouldLimitSearchHighlights ? textView.visibleCharacterRangeWithContext() : fullRange
-            storage.beginEditing()
-            storage.removeAttribute(.backgroundColor, range: limitedRange)
+            layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: fullRange)
 
             guard !isLargeFile, !searchOptions.query.isEmpty else {
-                storage.endEditing()
                 return
             }
 
@@ -377,7 +389,7 @@ struct HighlightedTextEditor: NSViewRepresentable {
             // Published ranges describe the text the store last evaluated. A deferred highlight
             // can therefore run against shorter text, so every range is intersected with the live
             // text and only the surviving part is drawn. Passing an out-of-bounds range to
-            // NSTextStorage raises an exception that Swift cannot catch.
+            // AppKit raises an exception that Swift cannot catch.
             let ranges = searchMatchRanges.compactMap { range -> NSRange? in
                 let drawable = NSIntersectionRange(range, limitedRange)
                 guard drawable.length > 0, NSMaxRange(drawable) <= source.length else { return nil }
@@ -385,21 +397,20 @@ struct HighlightedTextEditor: NSViewRepresentable {
             }
             let maxBackgroundMatches = shouldLimitSearchHighlights ? 600 : 2_000
             for range in ranges.prefix(maxBackgroundMatches) {
-                storage.addAttribute(
+                layoutManager.addTemporaryAttribute(
                     .backgroundColor,
                     value: NSColor.systemYellow.withAlphaComponent(0.22),
-                    range: range
+                    forCharacterRange: range
                 )
             }
 
             if let currentRange = currentVisibleSearchRange(in: textView, visibleRange: limitedRange) {
-                storage.addAttribute(
+                layoutManager.addTemporaryAttribute(
                     .backgroundColor,
                     value: NSColor.systemYellow.withAlphaComponent(0.55),
-                    range: currentRange
+                    forCharacterRange: currentRange
                 )
             }
-            storage.endEditing()
         }
 
         /// The emphasized match comes from the store's current match index rather than from the
@@ -429,6 +440,24 @@ struct HighlightedTextEditor: NSViewRepresentable {
 private extension NSTextView {
     private static let editorTabWidthInSpaces = 4
 
+    /// `string` is a bridged object that Swift reads one character at a time. A native copy makes
+    /// later comparisons, counts, and searches of a long text many times faster.
+    func nativeStringCopy() -> String {
+        let bridged = string
+        // Nil for an unpaired surrogate, which UTF-8 cannot store.
+        guard let data = (bridged as NSString).data(using: String.Encoding.utf8.rawValue) else {
+            return bridged
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Lets AppKit lay out only the part of a long text that is on screen.
+    func updateLayoutStrategy() {
+        layoutManager?.allowsNonContiguousLayout = (textStorage?.length ?? 0) > Self.fullLayoutCharacterLimit
+    }
+
+    private static let fullLayoutCharacterLimit = 200_000
+
     func configureWordWrap(_ isEnabled: Bool, in scrollView: NSScrollView) {
         scrollView.hasHorizontalScroller = !isEnabled
         scrollView.tile()
@@ -451,7 +480,10 @@ private extension NSTextView {
             setFrameSize(targetSize)
             scrollView.contentView.setBoundsOrigin(NSPoint(x: 0, y: scrollView.contentView.bounds.origin.y))
         } else {
-            layoutManager?.ensureLayout(for: textContainer)
+            // A long text is laid out while it is scrolled, and the view grows with it.
+            if layoutManager?.allowsNonContiguousLayout == false {
+                layoutManager?.ensureLayout(for: textContainer)
+            }
             let usedSize = layoutManager?.usedRect(for: textContainer).size ?? bounds.size
             let targetSize = NSSize(
                 width: max(contentSize.width, ceil(usedSize.width + textContainerInset.width * 2)),
@@ -461,11 +493,8 @@ private extension NSTextView {
         }
     }
 
-    func invalidateEditorLayout() {
-        guard let textContainer else { return }
-        let fullRange = NSRange(location: 0, length: (string as NSString).length)
-        layoutManager?.invalidateLayout(forCharacterRange: fullRange, actualCharacterRange: nil)
-        layoutManager?.ensureLayout(for: textContainer)
+    /// Changing the container size has already invalidated the layout.
+    func refreshAfterWordWrapChange() {
         needsDisplay = true
         if let scrollView = enclosingScrollView {
             scrollView.reflectScrolledClipView(scrollView.contentView)
