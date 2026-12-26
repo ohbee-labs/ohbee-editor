@@ -52,6 +52,9 @@ struct OhbeeEditorApp: App {
                         openExternalFiles(urls)
                     }
                     appDelegate.flushPendingOpenFiles()
+                    appDelegate.willTerminateHandler = {
+                        store.flushPendingSessionSave()
+                    }
                 }
                 .onChange(of: scenePhase) { phase in
                     if phase != .active {
@@ -424,6 +427,7 @@ struct OhbeeEditorApp: App {
 
 final class OhbeeEditorAppDelegate: NSObject, NSApplicationDelegate {
     var openFilesHandler: (([URL]) -> Void)?
+    var willTerminateHandler: (() -> Void)?
     private var pendingOpenFileURLs: [URL] = []
 
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
@@ -435,6 +439,12 @@ final class OhbeeEditorAppDelegate: NSObject, NSApplicationDelegate {
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
         enqueueOpenFiles([URL(fileURLWithPath: filename)])
         return true
+    }
+
+    /// Quitting does not reliably report a scene phase change first, and session saves are
+    /// debounced, so the last edits would otherwise be lost.
+    func applicationWillTerminate(_ notification: Notification) {
+        willTerminateHandler?()
     }
 
     func flushPendingOpenFiles() {
