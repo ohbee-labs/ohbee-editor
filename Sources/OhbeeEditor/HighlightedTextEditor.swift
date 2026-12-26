@@ -60,6 +60,16 @@ struct HighlightedTextEditor: NSViewRepresentable {
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
+        // Logs, code, and keys must stay as typed and pasted. These follow the system settings
+        // unless they are turned off here.
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isAutomaticTextCompletionEnabled = false
+        textView.isAutomaticLinkDetectionEnabled = false
+        textView.isAutomaticDataDetectionEnabled = false
+        textView.smartInsertDeleteEnabled = false
+        if #available(macOS 14.0, *) {
+            textView.inlinePredictionType = .no
+        }
         textView.allowsUndo = true
         let editorFont = EditorFont.monospaced(ofSize: fontSize, weight: .regular)
         textView.font = editorFont
