@@ -256,8 +256,7 @@ public final class EditorStore: ObservableObject {
             return
         }
 
-        let nextIndex = documents.filter(\.isScratch).count + 1
-        let document = EditorDocument.scratch(index: nextIndex)
+        let document = EditorDocument.scratch(index: unusedNoteNumber)
 
         documents.append(document)
         selectedDocumentID = document.id
@@ -306,8 +305,7 @@ public final class EditorStore: ObservableObject {
             changed: changed.text
         )
 
-        let nextIndex = documents.filter(\.isScratch).count + 1
-        var doc = EditorDocument.scratch(index: nextIndex)
+        var doc = EditorDocument.scratch(index: unusedNoteNumber)
         doc.title = "Diff: \(base.title) → \(changed.title)"
         doc.text = diffText
         documents.append(doc)
@@ -320,6 +318,22 @@ public final class EditorStore: ObservableObject {
     public func moveDocument(from source: IndexSet, to destination: Int) {
         documents.move(fromOffsets: source, toOffset: destination)
         saveSession()
+    }
+
+    /// Counting the open notes would name two notes the same after one in the middle was closed.
+    private var unusedNoteNumber: Int {
+        let titles = Set(documents.map(\.title))
+        return (1...).first { !titles.contains(EditorDocument.scratchTitle(index: $0)) } ?? 1
+    }
+
+    /// Moves the selection to a neighbouring tab, going around at the ends.
+    public func selectAdjacentDocument(forward: Bool) {
+        guard documents.count > 1, let index = selectedDocumentIndex else {
+            return
+        }
+
+        let step = forward ? 1 : documents.count - 1
+        selectDocument(documents[(index + step) % documents.count].id)
     }
 
     public func selectDocument(_ id: EditorDocument.ID) {

@@ -102,6 +102,7 @@ struct OhbeeEditorApp: App {
                         closeTabsToRightWithWarning(of: selectedDocumentID)
                     }
                 }
+                .disabled(!(store.selectedDocumentID.map(fileCommands.hasTabsToRight) ?? false))
 
                 Button("Close All Tabs") {
                     closeAllTabsWithWarning()
@@ -228,6 +229,27 @@ struct OhbeeEditorApp: App {
                     fontSize = 13.0
                 }
                 .keyboardShortcut("0", modifiers: .command)
+            }
+
+            CommandGroup(before: .windowList) {
+                Button("Show Next Tab") { fileCommands.selectAdjacentTab(forward: true) }
+                    .keyboardShortcut(.tab, modifiers: .control)
+                    .disabled(store.documents.count < 2)
+                Button("Show Previous Tab") { fileCommands.selectAdjacentTab(forward: false) }
+                    .keyboardShortcut(.tab, modifiers: [.control, .shift])
+                    .disabled(store.documents.count < 2)
+
+                Menu("Go to Tab") {
+                    ForEach(1..<9) { number in
+                        Button("Tab \(number)") { fileCommands.selectTab(at: number - 1) }
+                            .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .command)
+                            .disabled(store.documents.count < number)
+                    }
+                    Button("Last Tab") { fileCommands.selectLastTab() }
+                        .keyboardShortcut("9", modifiers: .command)
+                }
+
+                Divider()
             }
 
             CommandGroup(replacing: .help) {

@@ -609,6 +609,36 @@ func testWholeWordLargeLiteralInput() throws {
     try expect(unicodeEvaluation.summary.matchCount == 2, "Whole-word boundary checks should safely handle surrogate pairs.")
 }
 
+func testNoteNamesAndTabNavigation() throws {
+    let store = EditorStore(documents: [EditorDocument.scratch(index: 1)], sessionStore: NoopSessionStore())
+    store.selectAdjacentDocument(forward: true)
+    try expect(store.selectedDocument?.title == "Note 1", "One tab has no neighbours.")
+
+    store.createScratchDocument()
+    store.createScratchDocument()
+    store.closeDocument(store.documents[1].id)
+    store.createScratchDocument()
+    try expect(
+        store.documents.map(\.title) == ["Note 1", "Note 3", "Note 2"],
+        "A new note should get an unused name, got \(store.documents.map(\.title))."
+    )
+
+    try expect(store.selectedDocument?.title == "Note 2", "The new note should be selected.")
+    store.selectAdjacentDocument(forward: true)
+    try expect(store.selectedDocument?.title == "Note 1", "Going past the last tab should go to the first.")
+    store.selectAdjacentDocument(forward: false)
+    try expect(store.selectedDocument?.title == "Note 2", "Going before the first tab should go to the last.")
+    store.selectAdjacentDocument(forward: false)
+    try expect(store.selectedDocument?.title == "Note 3", "Going back should go to the previous tab.")
+
+    var note = EditorDocument.scratch(index: 4)
+    try expect(note.noteSummary == "Note 4", "An empty note has only its title.")
+    note.text = "\n  first line\r\nsecond"
+    try expect(note.noteSummary == "Note 4: first line", "Got \(note.noteSummary).")
+    note.text = String(repeating: "é", count: 5_000)
+    try expect(note.noteSummary == "Note 4: " + String(repeating: "é", count: 60) + "…", "A long line should be cut.")
+}
+
 func testSearchIgnoresMatchesPastTheEnd() throws {
     for text in ["abc", "abcabc", "ab\0abc"] {
         for isWholeWord in [false, true] {
@@ -3283,6 +3313,7 @@ let tests: [(String, () throws -> Void)] = [
     ("reauthorization rejects different file", testReauthorizationRejectsDifferentFile),
     ("regex safety limits", testRegexSafetyLimits),
     ("whole-word large literal input", testWholeWordLargeLiteralInput),
+    ("note names and tab navigation", testNoteNamesAndTabNavigation),
     ("search ignores matches past the end", testSearchIgnoresMatchesPastTheEnd),
     ("pending input is committed", testPendingInputIsCommittedBeforeTextIsUsed),
     ("editor store caches search evaluation", testEditorStoreCachesSearchEvaluation),

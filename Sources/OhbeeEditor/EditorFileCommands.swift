@@ -84,10 +84,34 @@ struct EditorFileCommands {
         store.saveAllDocuments()
     }
 
-    /// Command-W reaches the menu item also while a sheet or panel is open. The tab behind it
-    /// must stay, because the sheet still refers to it.
+    /// Shortcuts reach the menu items also while a sheet or panel is open. The tab behind it must
+    /// stay, because the sheet still refers to it.
+    private var isTabBehindSheetOrPanel: Bool {
+        NSApp.modalWindow != nil || NSApp.windows.contains { $0.attachedSheet != nil }
+    }
+
+    func selectAdjacentTab(forward: Bool) {
+        guard !isTabBehindSheetOrPanel else {
+            return
+        }
+
+        store.selectAdjacentDocument(forward: forward)
+    }
+
+    func selectTab(at index: Int) {
+        guard !isTabBehindSheetOrPanel, store.documents.indices.contains(index) else {
+            return
+        }
+
+        store.selectDocument(store.documents[index].id)
+    }
+
+    func selectLastTab() {
+        selectTab(at: store.documents.count - 1)
+    }
+
     func closeSelectedTab() {
-        guard NSApp.modalWindow == nil, !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else {
+        guard !isTabBehindSheetOrPanel else {
             return
         }
 

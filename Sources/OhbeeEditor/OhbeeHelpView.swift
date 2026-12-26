@@ -28,6 +28,8 @@ struct OhbeeHelpView: View {
                         HelpRow("Save",                   shortcut: "⌘S")
                         HelpRow("Save As",                shortcut: "⌘⇧S")
                         HelpRow("Close Tab",              shortcut: "⌘W")
+                        HelpRow("Next / Previous Tab",    shortcut: "⌃⇥ / ⌃⇧⇥")
+                        HelpRow("Go to Tab 1–8 / Last",   shortcut: "⌘1–8 / ⌘9")
                         HelpRow("Find",                   shortcut: "⌘F")
                         HelpRow("Find & Replace",         shortcut: "⌘⌥F")
                         HelpRow("Format JSON",            shortcut: "⌘⇧J")

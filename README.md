@@ -128,6 +128,8 @@ After installing, Ohbee Editor appears as an option in **Get Info → Open With*
 | `⌘⇧S` | Save As |
 | `⌘⌥S` | Save All file-backed tabs |
 | `⌘W` | Close tab |
+| `⌃⇥` / `⌃⇧⇥` | Next / previous tab |
+| `⌘1`–`⌘8`, `⌘9` | Go to that tab, go to the last tab |
 | `⌘⇧T` | Reopen closed file |
 | `⌘F` | Find |
 | `⌘⌥F` | Find and Replace |

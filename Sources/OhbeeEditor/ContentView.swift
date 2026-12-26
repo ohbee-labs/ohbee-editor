@@ -103,9 +103,10 @@ struct ContentView: View {
             )
         }
         .background(
-            TabKeyboardShortcutView {
-                closeSelectedTabWithWarning()
-            }
+            TabKeyboardShortcutView(
+                onClose: closeSelectedTabWithWarning,
+                onSelectAdjacent: fileCommands.selectAdjacentTab(forward:)
+            )
         )
         .background(WindowTitleUpdater(title: store.windowTitle))
     }
@@ -115,80 +116,84 @@ struct ContentView: View {
             OhbeeLogoImage(size: 24)
                 .help("Ohbee Editor")
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(store.documents) { document in
-                        TabItemView(
-                            document: document,
-                            isSelected: store.selectedDocumentID == document.id,
-                            tooltip: document.isMissingFile
-                                ? "Original file was deleted: \(document.fileURL?.path ?? document.title)"
-                                : document.requiresFileAuthorization
-                                    ? "Access required: select the file again to authorize it"
-                                : (document.fileURL?.path ?? document.title),
-                            action: { handleTabTap(document) },
-                            closeAction: { closeTabWithWarning(document.id) }
-                        )
-                        .onDrag {
-                            draggingDocumentID = document.id
-                            return NSItemProvider(object: document.id.uuidString as NSString)
-                        }
-                        .onDrop(of: [UTType.text], delegate: TabDropDelegate(
-                            documentID: document.id,
-                            store: store,
-                            draggingDocumentID: $draggingDocumentID
-                        ))
-                        .contextMenu {
-                            Button("Close This Tab") {
-                                closeTabWithWarning(document.id)
+            ScrollViewReader { tabs in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(store.documents) { document in
+                            TabItemView(
+                                document: document,
+                                isSelected: store.selectedDocumentID == document.id,
+                                tooltip: document.isMissingFile
+                                    ? "Original file was deleted: \(document.fileURL?.path ?? document.title)"
+                                    : document.requiresFileAuthorization
+                                        ? "Access required: select the file again to authorize it"
+                                    : (document.fileURL?.path ?? document.noteSummary),
+                                action: { handleTabTap(document) },
+                                closeAction: { closeTabWithWarning(document.id) }
+                            )
+                            .onDrag {
+                                draggingDocumentID = document.id
+                                return NSItemProvider(object: document.id.uuidString as NSString)
                             }
-
-                            Button("Close Other Tabs") {
-                                closeOtherTabsWithWarning(keeping: document.id)
-                            }
-                            .disabled(store.documents.count <= 1)
-
-                            Button("Close Tabs to the Right") {
-                                closeTabsToRightWithWarning(of: document.id)
-                            }
-                            .disabled(!hasTabsToRight(of: document.id))
-
-                            Divider()
-
-                            if let fileURL = document.fileURL {
-                                Button("Copy File Path") {
-                                    copyToPasteboard(fileURL.path)
-                                    store.reportOperationStatus("Copied file path.")
+                            .onDrop(of: [UTType.text], delegate: TabDropDelegate(
+                                documentID: document.id,
+                                store: store,
+                                draggingDocumentID: $draggingDocumentID
+                            ))
+                            .contextMenu {
+                                Button("Close This Tab") {
+                                    closeTabWithWarning(document.id)
                                 }
 
-                                Button("Copy File Name") {
-                                    copyToPasteboard(fileURL.lastPathComponent)
-                                    store.reportOperationStatus("Copied file name.")
+                                Button("Close Other Tabs") {
+                                    closeOtherTabsWithWarning(keeping: document.id)
                                 }
+                                .disabled(store.documents.count <= 1)
+
+                                Button("Close Tabs to the Right") {
+                                    closeTabsToRightWithWarning(of: document.id)
+                                }
+                                .disabled(!hasTabsToRight(of: document.id))
 
                                 Divider()
-                            }
 
-                            Button("Close All Tabs") {
-                                closeAllTabsWithWarning()
+                                if let fileURL = document.fileURL {
+                                    Button("Copy File Path") {
+                                        copyToPasteboard(fileURL.path)
+                                        store.reportOperationStatus("Copied file path.")
+                                    }
+
+                                    Button("Copy File Name") {
+                                        copyToPasteboard(fileURL.lastPathComponent)
+                                        store.reportOperationStatus("Copied file name.")
+                                    }
+
+                                    Divider()
+                                }
+
+                                Button("Close All Tabs") {
+                                    closeAllTabsWithWarning()
+                                }
                             }
                         }
-                    }
 
-                    NewNoteButton(
-                        isEnabled: store.canCreateScratchDocument,
-                        action: store.createScratchDocument
-                    )
-                    .disabled(!store.canCreateScratchDocument)
-                    .help(store.canCreateScratchDocument ? "New Note" : "Maximum \(EditorStore.maxDocumentCount) tabs")
+                        NewNoteButton(
+                            isEnabled: store.canCreateScratchDocument,
+                            action: store.createScratchDocument
+                        )
+                        .disabled(!store.canCreateScratchDocument)
+                        .help(store.canCreateScratchDocument ? "New Note" : "Maximum \(EditorStore.maxDocumentCount) tabs")
 
-                    if !store.canCreateScratchDocument {
-                        Text("Max \(EditorStore.maxDocumentCount) tabs")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        if !store.canCreateScratchDocument {
+                            Text("Max \(EditorStore.maxDocumentCount) tabs")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
+                    .padding(.vertical, 1)
                 }
-                .padding(.vertical, 1)
+                .onAppear { scrollToSelectedTab(tabs) }
+                .onChange(of: store.selectedDocumentID) { _ in scrollToSelectedTab(tabs) }
             }
             .frame(minWidth: 120, maxWidth: .infinity, alignment: .leading)
 
@@ -233,6 +238,15 @@ struct ContentView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(.bar)
+    }
+
+    private func scrollToSelectedTab(_ tabs: ScrollViewProxy) {
+        // A new tab is laid out only after the current update.
+        DispatchQueue.main.async {
+            if let id = store.selectedDocumentID {
+                tabs.scrollTo(id)
+            }
+        }
     }
 
     private var searchBar: some View {
@@ -972,9 +986,10 @@ private struct NewNoteButton: View {
 
 private struct TabKeyboardShortcutView: NSViewRepresentable {
     let onClose: () -> Void
+    let onSelectAdjacent: (_ forward: Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onClose: onClose)
+        Coordinator(onClose: onClose, onSelectAdjacent: onSelectAdjacent)
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -986,6 +1001,7 @@ private struct TabKeyboardShortcutView: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.onClose = onClose
+        context.coordinator.onSelectAdjacent = onSelectAdjacent
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
@@ -994,11 +1010,13 @@ private struct TabKeyboardShortcutView: NSViewRepresentable {
 
     final class Coordinator {
         var onClose: () -> Void
+        var onSelectAdjacent: (_ forward: Bool) -> Void
         weak var view: NSView?
         private var monitor: Any?
 
-        init(onClose: @escaping () -> Void) {
+        init(onClose: @escaping () -> Void, onSelectAdjacent: @escaping (_ forward: Bool) -> Void) {
             self.onClose = onClose
+            self.onSelectAdjacent = onSelectAdjacent
         }
 
         func installMonitor() {
@@ -1010,7 +1028,7 @@ private struct TabKeyboardShortcutView: NSViewRepresentable {
                 // The monitor sees every key press in the app. While a sheet, alert, or panel is
                 // up, closing the tab behind it would pull the document out from under it.
                 guard let self,
-                      Self.isCloseTabShortcut(event),
+                      let action = self.action(for: event),
                       let window = self.view?.window,
                       event.window === window,
                       window.attachedSheet == nil,
@@ -1019,7 +1037,7 @@ private struct TabKeyboardShortcutView: NSViewRepresentable {
                     return event
                 }
 
-                self.onClose()
+                action()
                 return nil
             }
         }
@@ -1031,6 +1049,22 @@ private struct TabKeyboardShortcutView: NSViewRepresentable {
 
             monitor = nil
         }
+
+        private func action(for event: NSEvent) -> (() -> Void)? {
+            if Self.isCloseTabShortcut(event) {
+                return onClose
+            }
+
+            // The text view would take Control-Tab before the menu sees it.
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            guard event.keyCode == Self.tabKeyCode, modifiers.subtracting(.shift) == .control else {
+                return nil
+            }
+
+            return { [onSelectAdjacent] in onSelectAdjacent(!modifiers.contains(.shift)) }
+        }
+
+        private static let tabKeyCode: UInt16 = 48
 
         private static func isCloseTabShortcut(_ event: NSEvent) -> Bool {
             guard event.charactersIgnoringModifiers?.lowercased() == "w" else {

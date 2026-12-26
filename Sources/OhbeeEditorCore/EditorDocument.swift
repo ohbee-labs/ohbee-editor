@@ -127,12 +127,27 @@ public struct EditorDocument: Identifiable, Codable, Equatable {
         language ?? EditorLanguage.inferred(from: fileURL)
     }
 
+    private static let summaryLength = 60
+
+    /// The title and the start of the first line, to tell notes apart. For places that the user
+    /// asks for: a note can hold a secret, so its text must not appear in tab or window titles.
+    public var noteSummary: String {
+        let start = text.prefix(1_000).drop(while: \.isWhitespace)
+        let line = start.prefix(while: { !$0.isNewline })
+        guard !line.isEmpty else { return title }
+        return "\(title): \(line.prefix(Self.summaryLength))\(line.count > Self.summaryLength ? "…" : "")"
+    }
+
+    static func scratchTitle(index: Int) -> String {
+        "Note \(index)"
+    }
+
     public static func scratch(index: Int) -> EditorDocument {
         let now = Date()
 
         return EditorDocument(
             id: UUID(),
-            title: "Note \(index)",
+            title: scratchTitle(index: index),
             text: "",
             fileURL: nil,
             isScratch: true,
