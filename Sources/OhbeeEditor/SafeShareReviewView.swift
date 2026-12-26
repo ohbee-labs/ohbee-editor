@@ -7,7 +7,12 @@ struct SafeShareReviewView: View {
     let onApplyMask: (String) -> Void
     let onCancel: () -> Void
 
+    /// Laying out a whole log in a SwiftUI `Text` blocks the main thread.
+    private static let previewCharacterLimit = 20_000
+
     @State private var selectedFindingIndexes: Set<Int> = []
+    @State private var maskedPreviewText = ""
+    @State private var isPreviewShortened = false
     @State private var copiedMaskedText = false
     @State private var copyStatusText = ""
     @State private var copyFeedbackID = UUID()
@@ -42,7 +47,7 @@ struct SafeShareReviewView: View {
                 .disabled(selectedFindingIndexes.isEmpty)
 
                 Button("Apply Mask") {
-                    onApplyMask(currentMaskedText)
+                    onApplyMask(maskedText())
                 }
                 .help("Replaces the reviewed text with the masked preview. This is undoable in the editor.")
                 .keyboardShortcut(.defaultAction)
@@ -54,6 +59,10 @@ struct SafeShareReviewView: View {
         .frame(minHeight: 360)
         .onAppear {
             selectedFindingIndexes = Set(review.findings.indices)
+            updatePreview()
+        }
+        .onChange(of: selectedFindingIndexes) { _ in
+            updatePreview()
         }
     }
 
@@ -98,7 +107,8 @@ struct SafeShareReviewView: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(review.findings.enumerated()), id: \.offset) { index, finding in
+                    ForEach(review.findings.indices, id: \.self) { index in
+                        let finding = review.findings[index]
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Toggle("", isOn: bindingForFinding(at: index))
                                 .labelsHidden()
@@ -141,12 +151,14 @@ struct SafeShareReviewView: View {
                 }
             }
 
-            Text("Copy Masked uses the local pasteboard only and leaves the document unchanged.")
+            Text(isPreviewShortened
+                ? "Showing the beginning only. Copy Masked and Apply Mask use the whole text."
+                : "Copy Masked uses the local pasteboard only and leaves the document unchanged.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
             ScrollView {
-                Text(currentMaskedText.isEmpty ? " " : currentMaskedText)
+                Text(maskedPreviewText.isEmpty ? " " : maskedPreviewText)
                     .font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -172,7 +184,7 @@ struct SafeShareReviewView: View {
     }
 
     private func copyMaskedText() {
-        copyToPasteboard(currentMaskedText)
+        copyToPasteboard(maskedText())
         showCopyFeedback("Copied masked text. Document unchanged.")
     }
 
@@ -203,8 +215,15 @@ struct SafeShareReviewView: View {
         }
     }
 
-    private var currentMaskedText: String {
+    private func maskedText() -> String {
         review.maskedText(includingFindingIndexes: selectedFindingIndexes)
+    }
+
+    /// Masking the whole text is too slow to repeat on every render.
+    private func updatePreview() {
+        let maskedText = maskedText()
+        maskedPreviewText = String(maskedText.prefix(Self.previewCharacterLimit))
+        isPreviewShortened = maskedPreviewText.utf8.count < maskedText.utf8.count
     }
 
     private func bindingForFinding(at index: Int) -> Binding<Bool> {

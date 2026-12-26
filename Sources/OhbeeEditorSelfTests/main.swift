@@ -2110,6 +2110,47 @@ func testSafeShareFindingsCarryLineNumbers() throws {
     )
 }
 
+func testSafeShareHandlesLargeInputQuickly() throws {
+    let samples = [
+        "blank lines": String(repeating: "\n", count: 200_000),
+        "indented lines": String(repeating: "  \t \n", count: 60_000),
+        "dotted run": String(repeating: "a.", count: 150_000),
+        "many emails": String(repeating: "mail user@example.com now\n", count: 20_000)
+    ]
+
+    for (name, text) in samples {
+        let start = Date()
+        let review = SafeShare.review(in: text)
+        try expect(Date().timeIntervalSince(start) < 5, "Safe Share should not hang on \(name).")
+        try expect(review.findings.count == (name == "many emails" ? 20_000 : 0), "Unexpected findings in \(name).")
+        if name == "many emails" {
+            try expect(
+                review.maskedText == String(repeating: "mail \(SafeShare.redactionPlaceholder) now\n", count: 20_000),
+                "Masking should replace every email and keep the other text."
+            )
+        }
+    }
+
+    let hex = String(repeating: "0a1B", count: 32)
+    let hidden = [
+        "postgres://u1:p\(hex)@ec2-1.compute.amazonaws.com:5432/db": "postgres://u1:\(SafeShare.redactionPlaceholder):5432/db",
+        "c_\(hex)@group.calendar.google.com": SafeShare.redactionPlaceholder,
+        "\(String(repeating: "a.", count: 60))b@example.com": SafeShare.redactionPlaceholder,
+        "\u{00A0}DB_PASSWORD\u{00A0}=\u{3000}hunter2hunter": SafeShare.redactionPlaceholder
+    ]
+    for (text, expected) in hidden {
+        let masked = SafeShare.review(in: text).maskedText
+        try expect(masked == expected, "Expected \(expected), got \(masked).")
+    }
+
+    let env = "\n\n  export_me=1\n\tDB_PASSWORD = hunter2hunter\nAPI_TOKEN=\nHOSTNAME=example\n"
+    try expect(
+        SafeShare.review(in: env).maskedText
+            == "\n\n  export_me=1\n\(SafeShare.redactionPlaceholder)\nAPI_TOKEN=\nHOSTNAME=example\n",
+        "An .env secret should be masked on its own line only."
+    )
+}
+
 func testSafeShareRejectsWideNumericColumns() throws {
     let findings = SafeShare.detect(in: "counts 1234 5678 91011 done")
         .filter { $0.category == "Phone number" }
@@ -2784,6 +2825,7 @@ let tests: [(String, () throws -> Void)] = [
     ("regex allows bounded repetition", testRegexAllowsBoundedRepetition),
     ("ambiguous regex stopped by deadline", testAmbiguousRegexIsStoppedByDeadline),
     ("safe share findings carry line numbers", testSafeShareFindingsCarryLineNumbers),
+    ("safe share handles large input quickly", testSafeShareHandlesLargeInputQuickly),
     ("safe share rejects wide numeric columns", testSafeShareRejectsWideNumericColumns),
     ("save as clears authorization requirement", testSaveAsClearsAuthorizationRequirement),
     ("save all skips unauthorized tabs", testSaveAllSkipsUnauthorizedDocuments),

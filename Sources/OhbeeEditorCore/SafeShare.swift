@@ -82,10 +82,12 @@ public enum SafeShare {
         }
     }
 
+    // No repetition here may rescan the same characters from many starting points: `^\s*` takes
+    // quadratic time on blank lines, and so does an email that may start inside a long run.
     private static let detectors: [Detector] = [
         Detector(category: "Bearer token", pattern: #"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{16,}"#),
         Detector(category: "JWT-like token", pattern: #"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"#),
-        Detector(category: "Email", pattern: #"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"#),
+        Detector(category: "Email", pattern: #"(?:\G|(?<![A-Z0-9._%+-]))[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"#),
         // Dots and colons are excluded so timestamps, IP addresses, decimals, and version
         // strings can never match; the shape check below rejects bare digit runs and dates.
         Detector(
@@ -93,7 +95,7 @@ public enum SafeShare {
             pattern: #"(?<![\w.:+-])(?:\+?\d[\d ()-]{6,16}\d)(?![\w-])(?!\.\d)(?!:\d)"#,
             isPlausible: isPlausiblePhoneNumber
         ),
-        Detector(category: ".env secret", pattern: #"(?im)^\s*[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD|PRIVATE_KEY)[A-Z0-9_]*\s*=\s*["']?[^"'\s#]{6,}"#),
+        Detector(category: ".env secret", pattern: #"(?im)^\h*[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD|PRIVATE_KEY)[A-Z0-9_]*\h*=\h*["']?[^"'\s#]{6,}"#),
         Detector(category: "API key", pattern: #"(?i)\b(?:api[_-]?key|secret|token|password)\b\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{12,}"#),
         Detector(category: "JSON secret", pattern: #"(?i)"(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|token|secret|client[_-]?secret|password|private[_-]?key)"\s*:\s*"[^"\s]{12,}""#),
         Detector(category: "API key", pattern: #"\b(?:sk|pk|ghp|gho|github_pat)[-_][A-Za-z0-9_=-]{16,}\b"#),
@@ -253,28 +255,35 @@ public enum SafeShare {
     }
 
     private static func nonOverlappingFindings(in text: String) -> [SafeShareFinding] {
-        var result: [SafeShareFinding] = []
-        for finding in detect(in: text) {
-            guard !result.contains(where: { NSIntersectionRange($0.range, finding.range).length > 0 }) else {
-                continue
+        withoutOverlaps(detect(in: text))
+    }
+
+    /// Expects findings sorted by location, as `detect` returns them.
+    private static func withoutOverlaps(_ findings: [SafeShareFinding]) -> [SafeShareFinding] {
+        var end = 0
+        return findings.filter { finding in
+            guard finding.range.location >= end else {
+                return false
             }
 
-            result.append(finding)
+            end = NSMaxRange(finding.range)
+            return true
         }
-
-        return result
     }
 
     public static func maskedText(for text: String, findings: [SafeShareFinding]) -> String {
-        var masked = text
-        for finding in findings.reversed() {
-            masked = (masked as NSString).replacingCharacters(
-                in: finding.range,
-                with: Self.redactionPlaceholder
-            )
+        let source = text as NSString
+        let masked = NSMutableString()
+        var end = 0
+
+        for finding in withoutOverlaps(findings.sorted { $0.range.location < $1.range.location }) {
+            masked.append(source.substring(with: NSRange(location: end, length: finding.range.location - end)))
+            masked.append(Self.redactionPlaceholder)
+            end = NSMaxRange(finding.range)
         }
 
-        return masked
+        masked.append(source.substring(from: end))
+        return masked as String
     }
 
     /// Fixed-width redaction. Keeping a prefix or suffix of a token narrows the search space
