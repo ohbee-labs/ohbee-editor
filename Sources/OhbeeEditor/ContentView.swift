@@ -262,7 +262,7 @@ struct ContentView: View {
             }, onPrevious: {
                 EditorTextOperationCenter.shared.selectAdjacentSearchMatch(forward: false, store: store)
             }, onCancel: closeSearch)
-            .frame(width: 180)
+            .frame(minWidth: 90, maxWidth: 180)
 
             Text(store.searchSummary.displayText)
                 .font(.caption)
@@ -297,46 +297,49 @@ struct ContentView: View {
                 set: store.updateReplacement
             ))
             .textFieldStyle(.roundedBorder)
-            .frame(width: 180)
+            .frame(minWidth: 90, maxWidth: 180)
 
-            Button("Replace") {
-                EditorTextOperationCenter.shared.replaceCurrentSearchMatch(store: store)
+            Group {
+                Button("Replace") {
+                    EditorTextOperationCenter.shared.replaceCurrentSearchMatch(store: store)
+                }
+                .controlSize(.small)
+                .disabled(store.searchSummary.matchCount == 0)
+
+                Button("All") {
+                    EditorTextOperationCenter.shared.replaceAllSearchMatches(store: store)
+                }
+                .controlSize(.small)
+                .disabled(store.searchSummary.matchCount == 0)
+
+                Toggle("Regex", isOn: Binding(
+                    get: { store.searchOptions.usesRegex },
+                    set: { enabled in
+                        store.setRegexSearchEnabled(enabled)
+                    }
+                ))
+                .toggleStyle(.checkbox)
+                .font(.caption)
+
+                Toggle("Case", isOn: Binding(
+                    get: { store.searchOptions.isCaseSensitive },
+                    set: { enabled in
+                        store.setCaseSensitiveSearchEnabled(enabled)
+                    }
+                ))
+                .toggleStyle(.checkbox)
+                .font(.caption)
+
+                Toggle("Word", isOn: Binding(
+                    get: { store.searchOptions.isWholeWord },
+                    set: { enabled in
+                        store.setWholeWordSearchEnabled(enabled)
+                    }
+                ))
+                .toggleStyle(.checkbox)
+                .font(.caption)
             }
-            .controlSize(.small)
-            .disabled(store.searchSummary.matchCount == 0)
-
-            Button("All") {
-                EditorTextOperationCenter.shared.replaceAllSearchMatches(store: store)
-            }
-            .controlSize(.small)
-            .disabled(store.searchSummary.matchCount == 0)
-
-            Toggle("Regex", isOn: Binding(
-                get: { store.searchOptions.usesRegex },
-                set: { enabled in
-                    store.setRegexSearchEnabled(enabled)
-                }
-            ))
-            .toggleStyle(.checkbox)
-            .font(.caption)
-
-            Toggle("Case", isOn: Binding(
-                get: { store.searchOptions.isCaseSensitive },
-                set: { enabled in
-                    store.setCaseSensitiveSearchEnabled(enabled)
-                }
-            ))
-            .toggleStyle(.checkbox)
-            .font(.caption)
-
-            Toggle("Word", isOn: Binding(
-                get: { store.searchOptions.isWholeWord },
-                set: { enabled in
-                    store.setWholeWordSearchEnabled(enabled)
-                }
-            ))
-            .toggleStyle(.checkbox)
-            .font(.caption)
+            .fixedSize()
 
             Spacer(minLength: 0)
 
@@ -495,7 +498,7 @@ struct ContentView: View {
                 Button("Email hi@ohbee.link") {
                     openReportEmail()
                 }
-                Button("Open a Pull Request on GitHub") {
+                Button("Open the GitHub Project") {
                     openReportGitHub()
                 }
                 Button("Cancel", role: .cancel) {}
@@ -989,6 +992,8 @@ private struct TabItemView: View {
                 .padding(.vertical, 5)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(accessibilityTitle)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
 
             Button(action: closeAction) {
                 ZStack {
@@ -1004,6 +1009,7 @@ private struct TabItemView: View {
                 }
                 .frame(width: 14, height: 14)
                 .contentShape(Rectangle())
+                .accessibilityLabel("Close \(document.title)")
             }
             .buttonStyle(.plain)
             .padding(.trailing, 6)
@@ -1014,6 +1020,16 @@ private struct TabItemView: View {
                 .fill(tabBackground)
         }
         .onHover { isHovering = $0 }
+    }
+
+    /// Colors, a dot, and small icons show the state on screen.
+    private var accessibilityTitle: String {
+        var parts = [document.title]
+        if document.isDirty { parts.append("unsaved changes") }
+        if document.isMissingFile { parts.append("original file is missing") }
+        if document.requiresFileAuthorization { parts.append("access required") }
+        if document.isReadOnly { parts.append("read-only") }
+        return parts.joined(separator: ", ")
     }
 
     private var titleColor: Color {

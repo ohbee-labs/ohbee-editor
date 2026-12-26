@@ -354,6 +354,12 @@ final class OhbeeEditorAppDelegate: NSObject, NSApplicationDelegate {
     var willTerminateHandler: (() -> Void)?
     private var pendingOpenFileURLs: [URL] = []
 
+    /// The app has its own tabs. The window tabs of macOS would add a second set of
+    /// "Show Next Tab" commands to the Window menu.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
+
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
         let urls = filenames.map { URL(fileURLWithPath: $0) }
         enqueueOpenFiles(urls)

@@ -45,21 +45,23 @@ struct CompareTabsSheet: View {
                     GridRow {
                         Text("Base (−):")
                             .frame(width: 80, alignment: .trailing)
-                        Picker("", selection: $baseID) {
+                        Picker("Base tab", selection: $baseID) {
                             ForEach(documents) { doc in
                                 Text(doc.title).tag(doc.id)
                             }
                         }
+                        .labelsHidden()
                         .frame(width: 200)
                     }
                     GridRow {
                         Text("Changed (+):")
                             .frame(width: 80, alignment: .trailing)
-                        Picker("", selection: $changedID) {
+                        Picker("Changed tab", selection: $changedID) {
                             ForEach(documents) { doc in
                                 Text(doc.title).tag(doc.id)
                             }
                         }
+                        .labelsHidden()
                         .frame(width: 200)
                     }
                 }
