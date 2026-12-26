@@ -11,9 +11,9 @@
     <key>CFBundleExecutable</key>
     <string>OhbeeEditor</string>
     <key>CFBundleVersion</key>
-    <string>15</string>
+    <string>16</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.10</string>
+    <string>1.1.11</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>

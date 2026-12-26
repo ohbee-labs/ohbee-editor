@@ -5,6 +5,7 @@ Ohbee Editor.app
 # Release artifacts are attached to releases, not tracked in the repository
 Ohbee Editor-*.zip
 OhbeeEditor-*.zip
+release/
 
 # Local tool state
 .claude/

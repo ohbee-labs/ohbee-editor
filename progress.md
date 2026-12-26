@@ -2925,7 +2925,7 @@ Success log:
 
 Tests run:
 
-- Full self-test suite: passed.
+- Full self-test suite: 143 of 143 passed.
 - Release build: `CLANG_MODULE_CACHE_PATH=/tmp/ohbee-clang-cache SWIFTPM_MODULECACHE_OVERRIDE=/tmp/ohbee-swift-cache swift build --disable-sandbox --build-system native --scratch-path .build/sdk26 --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk -c release --product OhbeeEditor`.
 - `codesign --verify --deep --strict`: passed; packaged Info.plist lint: passed.
 - Relocated app smoke test outside the execution sandbox: stayed running for six
@@ -2945,3 +2945,54 @@ Useful lessons for future work:
   select the native backend when using this local SDK workaround.
 
 Next step: user quits the installed app and copies the new app into Applications.
+
+## 2026-12-26 - Full Review, Fixes, And Release 1.1.11
+
+Status: success
+
+Success log:
+
+- Reviewed the code for crashes, data loss, security, and usability, then fixed the findings one by
+  one. Every fix is its own commit and was approved by an independent reviewer before it landed on
+  `main`; `CHANGELOG.md` lists them.
+- Crashes and freezes: column selection, undo across tabs, missing system font, search ending with
+  NUL, XML nesting and comments, quadratic regexes in Safe Share and trimming, syntax colors, typing
+  in long texts.
+- Data safety: images and loading files cannot be overwritten, edits and composed words survive
+  quitting, encodings are kept, changes by other apps are noticed, large unsaved texts are kept.
+- Everyday use: tab shortcuts, Find Next and Previous, more kinds of keys in Safe Share, one list of
+  text tools for menu, status bar, and palette, Copy All Text, VoiceOver labels.
+- Released as 1.1.11 (build 16): ad-hoc signed, arm64, not sandboxed, not notarized.
+
+Tests run:
+
+- Full self-test suite: 143 of 143 passed.
+- Offscreen interface checks for tabs, search, replace, Safe Share, undo, highlighting, and typing
+  speed. They are not in the repository.
+- A test copy of the whole app started and quit with its windows blocked; its menu has every command
+  and no shortcut twice.
+- Release build with the macOS 26.5 SDK, as in the entry of 2026-11-23.
+
+Error or blocker log:
+
+- `make build` still needs the full Xcode, so the bundle was made with the same steps by hand.
+- Until 13:55 the offscreen checks could bring a test window to the front, because
+  `ContentView.onAppear` activates the app. Test builds now replace `activateAppWindow()`.
+
+Useful lessons for future work:
+
+- Any regex with a repetition that can start at many places needs a hostile-input test. Three of them
+  took quadratic time.
+- `NSTextView.font` is the font of the first character. Never use it as the base font.
+- Text that an input method is composing is not in the document yet. Call `commitPendingInput` before
+  the text is read, saved, or left.
+- Measure processor time in speed tests; elapsed time fails on a busy Mac.
+
+Known limitations and follow-ups:
+
+- Developer ID signing, notarization, and the App Sandbox need the full Xcode and a certificate.
+- The offscreen interface checks should become a test target in the repository.
+- After undo of a whole-text tool, AppKit selects the whole text.
+- A damaged UTF-16 file with an odd number of bytes loses its last byte when it is saved.
+- Tabs with unsaved edits from an older version have no recorded encoding or file version, so their
+  first save does not warn.

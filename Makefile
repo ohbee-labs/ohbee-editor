@@ -1,7 +1,7 @@
 BINARY        = OhbeeEditor
 APP           = Ohbee\ Editor.app
 BUNDLE        = $(APP)/Contents
-VERSION       = 1.1.10
+VERSION       = 1.1.11
 LSREGISTER    = /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 LOGO          = Sources/OhbeeEditor/Resources/logo.png
 ICONSET       = .build/AppIcon.iconset

@@ -4,12 +4,56 @@ All notable user-facing changes to Ohbee Editor are tracked here.
 
 This project follows small, practical releases. Version numbers are maintained in `Makefile`, `Support/Info.plist`, and `README.md`; run `make check-version` to confirm the three agree before tagging.
 
-## Unreleased
+## 1.1.11 - 2026-12-26
 
-### Fixed
+A stability and data-safety release that came out of a full review of the code, followed by many
+improvements to everyday use.
 
-- Prevent a launch crash in installed apps when SwiftPM cannot locate its resource bundle. Load the logo from packaged resources and fall back to a system symbol if unavailable.
-- Fail packaging when the required logo cannot be copied instead of silently omitting it.
+### Fixed: crashes and freezes
+
+- Installed apps no longer crash at launch when the resource bundle cannot be found. The logo comes from the packaged resources, with a system symbol as fallback.
+- Column selection no longer crashes after the text or the selection changed in another way.
+- A missing system font and a search that ends with a NUL character no longer crash the app.
+- Undo works per tab. It could apply one tab's history to another tab's text, which could crash.
+- XML formatting refuses extreme nesting and long runs of hyphens in comments, which could use up memory.
+- Replace All, Safe Share, trimming, syntax colors and typing take time in proportion to the text. Large texts could freeze the app before.
+
+### Fixed: data safety
+
+- An image, or a file that is still loading, can no longer be overwritten with an empty text.
+- Quitting saves the last edits, including a word that an input method such as Vietnamese Telex is still composing.
+- Files are saved in the encoding they were opened with, not always as UTF-8.
+- Saving warns first when another app changed the file.
+- Large unsaved texts are never blanked or dropped when their local copy cannot be read.
+- Safe Share and the line filters change only the text they were opened for.
+- Typed and pasted text is never changed automatically: no smart quotes, spelling correction, or link detection.
+- JSON tools change only whitespace; numbers, key order and duplicate keys stay as written.
+- Removing tracking parameters leaves the rest of the URL untouched.
+- XML tools never read other files through entities.
+
+### Added
+
+- Control-Tab, Control-Shift-Tab and Command-1 to 9 move between tabs, and the tab bar follows.
+- Command-G and Shift-Command-G find the next and previous match; Escape closes the search bar.
+- Safe Share finds AWS, Google and Slack keys, private keys, passwords in URLs, and short passwords. A value can be revealed or shown in the text.
+- Copy All Text (Option-Command-C), and a Copy button for checksums.
+- The command palette has every tool and works with the arrow keys.
+- VoiceOver reads the state of tabs and names every control in the review sheets.
+
+### Changed
+
+- Return in the Safe Share review copies the masked text. It used to change the document.
+- Replace changes only the match that is selected, and goes on from there.
+- After a tool ran on the whole text, the caret stays where it was; the text is no longer selected.
+- The status bar has one Text Tools menu in place of eight, with the same tools as the menu bar.
+- snake_case, kebab-case, camelCase and PascalCase convert each line on its own.
+- JSON and XML tools are available in new notes.
+- Option-Up and Option-Down really move lines now, and keep the line endings.
+
+### Release
+
+- Bumped app version to 1.1.11 and bundle build number to 16.
+- Packaging fails when the logo is missing. Signing and notarizing steps in the `Makefile` were corrected.
 
 ## 1.1.10 - 2026-09-10
 

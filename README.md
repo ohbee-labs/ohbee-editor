@@ -2,7 +2,7 @@
 
 A local-first text workbench for macOS. Clean, fast, no cloud, no AI writing assistant, no telemetry.
 
-Current release: **1.1.10**
+Current release: **1.1.11**
 
 > A text workbench - not a full IDE, not a note-taking app.
 
@@ -16,6 +16,8 @@ Current release: **1.1.10**
 - **Smart indentation** — auto-indent respects language context
 - **Find & Replace** — regex support, case-sensitive and whole-word toggles, highlighted matches, and visible match navigation. Regex mode refuses nested quantifiers such as `(a+)+` and pattern backreferences, and stops pathological matching on a deadline
 - **Large-file guardrails** — avoids expensive full-document highlighting, line-number scans, and search on large inputs
+- **Same encoding on save** — UTF-16, UTF-8 with BOM, Shift-JIS, and other encodings are kept; if the text no longer fits, the file is saved as UTF-8 and the app says so
+- **Changed on disk** — saving warns first when another app changed the file
 - **Read-only files** — non-writable files open safely with a clear read-only label and one-click Save As
 - **Unsaved-change warnings** — closing one dirty tab offers Save, Close Without Saving, or Cancel; closing several offers Save All, and a cancelled save aborts the close
 - **Reopen Closed File** — reopen up to 10 recently closed file-backed tabs with `⌘⇧T`
