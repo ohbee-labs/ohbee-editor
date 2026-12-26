@@ -689,6 +689,23 @@ func testSearchExplainsThatLargeFilesAreSkipped() throws {
     try expect(store.searchSummary.errorMessage == nil, "An empty query needs no message.")
 }
 
+func testIdentifierCasesWorkPerLine() throws {
+    let text = "User name\r\n  created-at\r\n\r\nđường Dẫn 2\r\n"
+    let expected: [(name: String, transform: (String) -> TextTransformResult, text: String)] = [
+        ("snake", BasicTextTransforms.snakeCase, "user_name\r\n  created_at\r\n\r\nđường_dẫn_2\r\n"),
+        ("kebab", BasicTextTransforms.kebabCase, "user-name\r\n  created-at\r\n\r\nđường-dẫn-2\r\n"),
+        ("camel", BasicTextTransforms.camelCase, "userName\r\n  createdAt\r\n\r\nđườngDẫn2\r\n"),
+        ("pascal", BasicTextTransforms.pascalCase, "UserName\r\n  CreatedAt\r\n\r\nĐườngDẫn2\r\n")
+    ]
+    for item in expected {
+        guard case let .success(converted, _) = item.transform(text), case let .success(empty, _) = item.transform("") else {
+            throw SelfTestError.failed("\(item.name) should succeed.")
+        }
+        try expect(converted == item.text, "\(item.name) gave \(converted.debugDescription).")
+        try expect(empty.isEmpty, "\(item.name) should keep an empty text empty.")
+    }
+}
+
 func testSearchIgnoresMatchesPastTheEnd() throws {
     for text in ["abc", "abcabc", "ab\0abc"] {
         for isWholeWord in [false, true] {
@@ -3425,6 +3442,7 @@ let tests: [(String, () throws -> Void)] = [
     ("note names and tab navigation", testNoteNamesAndTabNavigation),
     ("find next starts at the selection", testFindNextStartsAtTheSelection),
     ("search explains that large files are skipped", testSearchExplainsThatLargeFilesAreSkipped),
+    ("identifier cases work per line", testIdentifierCasesWorkPerLine),
     ("search ignores matches past the end", testSearchIgnoresMatchesPastTheEnd),
     ("pending input is committed", testPendingInputIsCommittedBeforeTextIsUsed),
     ("editor store caches search evaluation", testEditorStoreCachesSearchEvaluation),

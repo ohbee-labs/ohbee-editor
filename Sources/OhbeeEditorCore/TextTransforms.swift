@@ -109,34 +109,54 @@ public enum BasicTextTransforms {
     }
 
     public static func snakeCase(_ text: String) -> TextTransformResult {
-        .success(text: words(in: text).map(\.lowercase).joined(separator: "_"), summary: "Converted text to snake_case.")
+        .success(
+            text: convertingEachLine(of: text) { $0.joined(separator: "_") },
+            summary: "Converted text to snake_case."
+        )
     }
 
     public static func kebabCase(_ text: String) -> TextTransformResult {
-        .success(text: words(in: text).map(\.lowercase).joined(separator: "-"), summary: "Converted text to kebab-case.")
+        .success(
+            text: convertingEachLine(of: text) { $0.joined(separator: "-") },
+            summary: "Converted text to kebab-case."
+        )
     }
 
     public static func camelCase(_ text: String) -> TextTransformResult {
-        let tokens = words(in: text)
-        guard let first = tokens.first else {
-            return .success(text: "", summary: "Converted text to camelCase.")
-        }
-
-        let tail = tokens.dropFirst().map { $0.lowercase.capitalized }
-
-        return .success(
-            text: ([first.lowercase] + tail).joined(),
+        .success(
+            text: convertingEachLine(of: text) { words in
+                (words.prefix(1) + words.dropFirst().map(\.capitalized)).joined()
+            },
             summary: "Converted text to camelCase."
         )
     }
 
     public static func pascalCase(_ text: String) -> TextTransformResult {
-        let tokens = words(in: text)
-
-        return .success(
-            text: tokens.map { $0.lowercase.capitalized }.joined(),
+        .success(
+            text: convertingEachLine(of: text) { $0.map(\.capitalized).joined() },
             summary: "Converted text to PascalCase."
         )
+    }
+
+    /// Makes one identifier per line, so a list of names stays a list. Indentation and line
+    /// endings are kept. `makeIdentifier` gets the words of a line in lowercase.
+    private static func convertingEachLine(
+        of text: String,
+        makeIdentifier: ([String]) -> String
+    ) -> String {
+        var result = ""
+        var remaining = text[...]
+        while !remaining.isEmpty {
+            let line = remaining.prefix { !$0.isNewline }
+            let indentation = line.prefix(while: \.isWhitespace)
+            result += indentation
+            result += makeIdentifier(words(in: line[indentation.endIndex...]))
+            remaining = remaining[line.endIndex...]
+            if let lineEnding = remaining.popFirst() {
+                result.append(lineEnding)
+            }
+        }
+        return result
     }
 
     public static func cleanAIOutput(_ text: String) -> TextTransformResult {
@@ -179,7 +199,7 @@ public enum BasicTextTransforms {
         count == 1 ? "\(verb) 1 line." : "\(verb) \(count) lines."
     }
 
-    private static func words(in text: String) -> [(original: String, lowercase: String)] {
+    private static func words(in text: Substring) -> [String] {
         var result: [String] = []
         var current = ""
 
@@ -196,7 +216,7 @@ public enum BasicTextTransforms {
             result.append(current)
         }
 
-        return result.map { (original: $0, lowercase: $0.lowercased()) }
+        return result.map { $0.lowercased() }
     }
 
     private static func removeSurroundingCodeFence(_ text: String) -> String {

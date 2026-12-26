@@ -40,7 +40,7 @@ A dedicated **Text Tools** menu for common text operations — no copy-pasting i
 | Sort Lines | Alphabetical sort A→Z or Z→A |
 | Join Lines | Collapse multi-line text into a single line |
 | lowercase / UPPERCASE / Title Case | Case conversions |
-| snake_case / kebab-case / camelCase / PascalCase | Identifier case conversions |
+| snake_case / kebab-case / camelCase / PascalCase | Identifier case conversions, one identifier per line |
 | Clean AI Output | Strip code fences, compact blank lines, trim trailing whitespace |
 | Duplicate / Move Line | Duplicate the current line or move it with native undo |
 
