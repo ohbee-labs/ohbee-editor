@@ -61,6 +61,9 @@ struct ContentView: View {
             activateAppWindow()
             rebuildCommandPaletteActions()
         }
+        .onChange(of: store.documents.map(\.id)) { ids in
+            EditorViewCache.shared.retainOnly(Set(ids))
+        }
         .onChange(of: isSafeShareReviewVisible) { visible in
             if visible {
                 prepareSafeShareReview()

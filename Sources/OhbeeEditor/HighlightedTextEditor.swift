@@ -20,10 +20,25 @@ struct HighlightedTextEditor: NSViewRepresentable {
     private var effectiveShowLineNumbers: Bool { showLineNumbers && !isLargeFile }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text)
+        // Large documents are not cached: holding several laid-out views of them costs too much.
+        if !isLargeFile, let cached = EditorViewCache.shared.coordinator(for: documentID) {
+            return cached
+        }
+        return Coordinator(text: $text)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
+        context.coordinator.attachmentCount += 1
+        // Resuming a tab: `updateNSView` runs next and applies whatever changed meanwhile.
+        if let scrollView = context.coordinator.scrollView,
+           let textView = scrollView.documentView as? SmartIndentingTextView {
+            context.coordinator.needsHighlighting = true
+            DispatchQueue.main.async {
+                textView.window?.makeFirstResponder(textView)
+            }
+            return scrollView
+        }
+
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = !wordWrap
@@ -59,6 +74,10 @@ struct HighlightedTextEditor: NSViewRepresentable {
         textView.string = text
 
         scrollView.documentView = textView
+        context.coordinator.scrollView = scrollView
+        if !isLargeFile {
+            EditorViewCache.shared.store(context.coordinator, for: documentID)
+        }
         context.coordinator.documentID = documentID
         context.coordinator.language = language
         context.coordinator.isLargeFile = isLargeFile
@@ -157,8 +176,11 @@ struct HighlightedTextEditor: NSViewRepresentable {
                 ? [NSValue(range: NSRange(location: 0, length: 0))]
                 : validRanges
             context.coordinator.isApplyingExternalText = false
+            // Recorded undo actions address ranges of the replaced text; running one could raise
+            // an out-of-bounds exception.
+            textView.undoManager?.removeAllActions()
             context.coordinator.applyHighlighting(to: textView)
-        } else if languageChanged || searchChanged {
+        } else if languageChanged || searchChanged || context.coordinator.needsHighlighting {
             context.coordinator.applyHighlighting(to: textView)
         }
 
@@ -170,11 +192,18 @@ struct HighlightedTextEditor: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        // The same view may already be attached again before SwiftUI tears down its old host.
+        coordinator.attachmentCount -= 1
+        guard coordinator.attachmentCount == 0 else { return }
+
         if let textView = scrollView.documentView as? NSTextView {
             EditorTextOperationCenter.shared.unregister(textView: textView)
         }
 
         coordinator.cancelScheduledHighlighting()
+        if coordinator.isLargeFile {
+            coordinator.discardView()
+        }
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -188,6 +217,22 @@ struct HighlightedTextEditor: NSViewRepresentable {
         var searchOptions = SearchOptions()
         var currentSearchMatchIndex: Int?
         var searchMatchRanges: [NSRange] = []
+        /// The view this coordinator drives, kept while its tab is in the background.
+        var scrollView: NSScrollView?
+        var attachmentCount = 0
+        /// Set when a view is resumed, because pending highlighting is cancelled on a tab switch.
+        var needsHighlighting = false
+
+        /// Releases the view for good. Undo actions hold on to the text storage they apply to, which
+        /// would otherwise keep the whole view alive.
+        func discardView() {
+            (scrollView?.documentView as? NSTextView)?.undoManager?.removeAllActions()
+            scrollView = nil
+        }
+
+        var characterCount: Int {
+            (scrollView?.documentView as? NSTextView)?.textStorage?.length ?? 0
+        }
 
         private let highlighter = SimpleSyntaxHighlighter()
         private var pendingHighlight: DispatchWorkItem?
@@ -208,6 +253,7 @@ struct HighlightedTextEditor: NSViewRepresentable {
         func applyHighlighting(to textView: NSTextView) {
             pendingHighlight?.cancel()
             pendingHighlight = nil
+            needsHighlighting = false
             guard !isLargeFile else {
                 let font = textView.font ?? EditorFont.monospaced(ofSize: fontSize, weight: .regular)
                 textView.applyEditorParagraphStyle(for: font)
@@ -419,6 +465,46 @@ private extension NSTextView {
 }
 
 final class SmartIndentingTextView: NSTextView {
+    /// The window's shared undo manager would mix the history of all tabs, so Undo in one tab
+    /// could silently change another. Each tab undoes only its own edits.
+    private let documentUndoManager = UndoManager()
+
+    override var undoManager: UndoManager? { documentUndoManager }
+
+    // NSWindow answers these menu actions with its own undo manager, so the editor has to handle
+    // them before they reach the window.
+    @objc func undo(_ sender: Any?) {
+        documentUndoManager.undo()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        documentUndoManager.redo()
+    }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(undo(_:)):
+            menuItem.title = documentUndoManager.undoMenuItemTitle
+            return isEditable && documentUndoManager.canUndo
+        case #selector(redo(_:)):
+            menuItem.title = documentUndoManager.redoMenuItemTitle
+            return isEditable && documentUndoManager.canRedo
+        default:
+            return super.validateMenuItem(menuItem)
+        }
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)):
+            return isEditable && documentUndoManager.canUndo
+        case #selector(redo(_:)):
+            return isEditable && documentUndoManager.canRedo
+        default:
+            return super.validateUserInterfaceItem(item)
+        }
+    }
+
     var languageProvider: (() -> EditorLanguage)?
     var onFileDrop: (([URL]) -> Void)?
 
