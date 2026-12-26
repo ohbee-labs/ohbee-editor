@@ -50,24 +50,28 @@ public enum URLTools {
     }
 
     private static func cleanURLString(_ text: String) -> (text: String, removedCount: Int) {
-        guard
-            var components = URLComponents(string: text),
-            let queryItems = components.queryItems,
-            !queryItems.isEmpty
-        else {
+        let fragmentStart = text.firstIndex(of: "#") ?? text.endIndex
+        guard let queryMark = text[..<fragmentStart].firstIndex(of: "?") else {
             return (text, 0)
         }
 
-        let keptItems = queryItems.filter { item in
-            !trackingParameters.contains(item.name.lowercased())
-        }
-        let removedCount = queryItems.count - keptItems.count
+        // Works on the original characters. Rebuilding the URL from decoded query items would
+        // re-encode the parameters that stay, and `%2B` or `%3B` would change meaning.
+        let items = text[text.index(after: queryMark)..<fragmentStart]
+            .split(separator: "&", omittingEmptySubsequences: false)
+        let keptItems = items.filter { !isTrackingParameter($0) }
+        let removedCount = items.count - keptItems.count
         guard removedCount > 0 else {
             return (text, 0)
         }
 
-        components.queryItems = keptItems.isEmpty ? nil : keptItems
-        return (components.string ?? text, removedCount)
+        let query = keptItems.isEmpty ? "" : "?" + keptItems.joined(separator: "&")
+        return (text[..<queryMark] + query + text[fragmentStart...], removedCount)
+    }
+
+    private static func isTrackingParameter(_ item: Substring) -> Bool {
+        let name = item.prefix { $0 != "=" }
+        return trackingParameters.contains((name.removingPercentEncoding ?? String(name)).lowercased())
     }
 
     private static func replaceURLMatches(in text: String, transform: (String) -> String) -> String {
@@ -76,13 +80,17 @@ public enum URLTools {
             return text
         }
 
-        var result = text
-        for match in matches.reversed() {
-            let cleaned = transform(match.url) + match.trailingText
-            result = (result as NSString).replacingCharacters(in: match.range, with: cleaned)
+        let source = text as NSString
+        let result = NSMutableString()
+        var end = 0
+        for match in matches {
+            result.append(source.substring(with: NSRange(location: end, length: match.range.location - end)))
+            result.append(transform(match.url) + match.trailingText)
+            end = NSMaxRange(match.range)
         }
 
-        return result
+        result.append(source.substring(from: end))
+        return result as String
     }
 
     private static func urlMatches(in text: String) -> [(url: String, trailingText: String, range: NSRange)] {
@@ -100,31 +108,36 @@ public enum URLTools {
     }
 
     private static func trimmedURLMatch(_ raw: String) -> (url: String, trailingText: String) {
-        var url = raw
-        var trailing = ""
-
-        while let last = url.last, shouldTrimTrailingURLCharacter(last, in: url) {
-            trailing.insert(last, at: trailing.startIndex)
-            url.removeLast()
+        // Closing brackets belong to the URL only while they have an opening partner.
+        var unmatchedParentheses = 0
+        var unmatchedBrackets = 0
+        for character in raw {
+            switch character {
+            case ")": unmatchedParentheses += 1
+            case "(": unmatchedParentheses -= 1
+            case "]": unmatchedBrackets += 1
+            case "[": unmatchedBrackets -= 1
+            default: break
+            }
         }
 
-        return (url, trailing)
-    }
-
-    private static func shouldTrimTrailingURLCharacter(_ character: Character, in url: String) -> Bool {
-        if character == "." || character == "," || character == ";" {
-            return true
+        var end = raw.endIndex
+        trimming: while end > raw.startIndex {
+            let previous = raw.index(before: end)
+            switch raw[previous] {
+            case ".", ",", ";":
+                break
+            case ")" where unmatchedParentheses > 0:
+                unmatchedParentheses -= 1
+            case "]" where unmatchedBrackets > 0:
+                unmatchedBrackets -= 1
+            default:
+                break trimming
+            }
+            end = previous
         }
 
-        if character == ")" {
-            return url.filter { $0 == ")" }.count > url.filter { $0 == "(" }.count
-        }
-
-        if character == "]" {
-            return url.filter { $0 == "]" }.count > url.filter { $0 == "[" }.count
-        }
-
-        return false
+        return (String(raw[..<end]), String(raw[end...]))
     }
 
     private static var urlComponentAllowedCharacters: CharacterSet {

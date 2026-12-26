@@ -2110,6 +2110,36 @@ func testSafeShareFindingsCarryLineNumbers() throws {
     )
 }
 
+func testTrackingRemovalKeepsOtherParametersExactly() throws {
+    let cases = [
+        ("https://x.test/?q=a%2Bb%3Bc&utm_source=n&r=1+2&empty&k=", "https://x.test/?q=a%2Bb%3Bc&r=1+2&empty&k="),
+        ("https://x.test/a|b?UTM_Source=n&q=é#utm_source=1", "https://x.test/a|b?q=é#utm_source=1"),
+        ("https://x.test/?utm%5Fsource=n", "https://x.test/"),
+        ("https://x.test/#/route?utm_source=n", "https://x.test/#/route?utm_source=n"),
+        ("https://x.test/?q=%zz&&gclid=1", "https://x.test/?q=%zz&"),
+        ("(see [https://x.test/(a)?fbclid=1])...", "(see [https://x.test/(a)])...")
+    ]
+
+    for (input, expected) in cases {
+        guard case let .success(text, _) = URLTools.removeTrackingParameters(input) else {
+            throw SelfTestError.failed("Tracking removal should succeed for \(input).")
+        }
+        try expect(text == expected, "Expected \(expected), got \(text).")
+    }
+
+    let start = Date()
+    let many = String(repeating: "https://x.test/?utm_source=n&a=1\n", count: 30_000)
+    let brackets = "https://x.test/" + String(repeating: ")", count: 100_000)
+    guard case let .success(cleaned, _) = URLTools.removeTrackingParameters(many + brackets) else {
+        throw SelfTestError.failed("Tracking removal should succeed for large text.")
+    }
+    try expect(
+        cleaned == String(repeating: "https://x.test/?a=1\n", count: 30_000) + brackets,
+        "Every URL should be cleaned in large text."
+    )
+    try expect(Date().timeIntervalSince(start) < 5, "Large text should not take quadratic time.")
+}
+
 func testTrailingWhitespaceOnWideLines() throws {
     let wideLine = "a" + String(repeating: " ", count: 200_000) + "b"
     let start = Date()
@@ -2845,6 +2875,7 @@ let tests: [(String, () throws -> Void)] = [
     ("regex allows bounded repetition", testRegexAllowsBoundedRepetition),
     ("ambiguous regex stopped by deadline", testAmbiguousRegexIsStoppedByDeadline),
     ("safe share findings carry line numbers", testSafeShareFindingsCarryLineNumbers),
+    ("tracking removal keeps other parameters exactly", testTrackingRemovalKeepsOtherParametersExactly),
     ("trailing whitespace on wide lines", testTrailingWhitespaceOnWideLines),
     ("safe share handles large input quickly", testSafeShareHandlesLargeInputQuickly),
     ("safe share rejects wide numeric columns", testSafeShareRejectsWideNumericColumns),
