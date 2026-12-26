@@ -15,10 +15,30 @@ enum TextLineTools {
     }
 
     static func preferredLineEnding(in text: String) -> LineEnding {
-        let crlfCount = text.components(separatedBy: "\r\n").count - 1
-        let withoutCRLF = text.replacingOccurrences(of: "\r\n", with: "")
-        let lfCount = withoutCRLF.components(separatedBy: "\n").count - 1
-        let crCount = withoutCRLF.components(separatedBy: "\r").count - 1
+        var text = text
+        text.makeContiguousUTF8()
+        return preferredLineEnding(in: text.utf8)
+    }
+
+    static func preferredLineEnding<Bytes: Sequence>(in bytes: Bytes) -> LineEnding where Bytes.Element == UInt8 {
+        var crlfCount = 0
+        var lfCount = 0
+        var crCount = 0
+        var isAfterCarriageReturn = false
+        for byte in bytes {
+            if byte == UInt8(ascii: "\n") {
+                if isAfterCarriageReturn {
+                    crlfCount += 1
+                    crCount -= 1
+                } else {
+                    lfCount += 1
+                }
+            }
+            isAfterCarriageReturn = byte == UInt8(ascii: "\r")
+            if isAfterCarriageReturn {
+                crCount += 1
+            }
+        }
 
         if crlfCount >= lfCount && crlfCount >= crCount && crlfCount > 0 {
             return .crlf

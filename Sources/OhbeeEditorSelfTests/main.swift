@@ -909,22 +909,91 @@ func testWindowTitle() throws {
 }
 
 func testJSONTools() throws {
-    let formatted = JSONTools.format(#"{"b":2,"a":1}"#)
-    guard case let .success(formattedText, _) = formatted else {
-        throw SelfTestError.failed("Valid JSON should format.")
+    let source = #"{"b":2,"a":[1.0,12345678901234567890,{"u":"a\/b é"}],"b":1e400,"e":{},"f":[ ]}"#
+    let formatted = """
+    {
+      "b": 2,
+      "a": [
+        1.0,
+        12345678901234567890,
+        {
+          "u": "a\\/b é"
+        }
+      ],
+      "b": 1e400,
+      "e": {},
+      "f": []
     }
-    try expect(formattedText.contains(#""a" : 1"#), "Formatted JSON should contain sorted key a.")
-    try expect(formattedText.contains(#""b" : 2"#), "Formatted JSON should contain sorted key b.")
-
+    """
     try expect(
-        JSONTools.minify("{\n  \"a\" : 1\n}") == .success(text: #"{"a":1}"#, summary: "Minified JSON."),
-        "Minify JSON should remove insignificant whitespace."
+        JSONTools.format(source) == .success(text: formatted, summary: "Formatted JSON."),
+        "Format JSON should change only whitespace, keeping key order, duplicates, and numbers."
     )
+    try expect(
+        JSONTools.minify(formatted + "\n") == .success(
+            text: source.replacingOccurrences(of: "[ ]", with: "[]"),
+            summary: "Minified JSON."
+        ),
+        "Minify JSON should remove insignificant whitespace only."
+    )
+    try expect(
+        JSONTools.format("[1]\r\n") == .success(text: "[\r\n  1\r\n]\r\n", summary: "Formatted JSON."),
+        "Format JSON should keep the line ending style."
+    )
+    try expect(
+        JSONTools.format("[1]\r") == .success(text: "[\r  1\r]\r", summary: "Formatted JSON."),
+        "Format JSON should keep CR line endings."
+    )
+    try expect(
+        JSONTools.minify("\u{FEFF}[ 1 ]") == .success(text: "\u{FEFF}[1]", summary: "Minified JSON."),
+        "A leading byte order mark should be ignored and kept."
+    )
+    try expect(
+        JSONTools.validate(" \"x\" ") == .success(text: " \"x\" ", summary: "Valid JSON."),
+        "A single value is valid JSON."
+    )
+    try expect(JSONTools.format(" \n") == .failure(message: "Enter JSON to format."), "Blank input needs a message.")
+}
 
-    guard case let .failure(message) = JSONTools.validate("{") else {
-        throw SelfTestError.failed("Invalid JSON should fail validation.")
+func testJSONErrorsHavePositions() throws {
+    let invalid: [(text: String, line: Int, column: Int)] = [
+        ("{", 1, 2),
+        ("{\"a\":1,}", 1, 8),
+        ("[1,\r\n 2,]", 2, 4),
+        ("{\"é👋\":\n  tru}", 2, 3),
+        ("{'a':1}", 1, 2),
+        ("[1 2]", 1, 4),
+        ("[1}", 1, 3),
+        ("1 2", 1, 3),
+        ("01", 1, 2),
+        ("[1.]", 1, 4),
+        ("[-]", 1, 3),
+        ("[1e+]", 1, 5),
+        ("[\"a\nb\"]", 1, 4),
+        ("[\"a\\x\"]", 1, 4),
+        ("[\"\\u12g4\"]", 1, 3),
+        ("[\"abc]", 1, 2),
+        ("[NaN]", 1, 2),
+        ("[truex]", 1, 6)
+    ]
+    for item in invalid {
+        for result in [JSONTools.validate(item.text), JSONTools.format(item.text), JSONTools.minify(item.text)] {
+            guard case let .failure(message) = result else {
+                throw SelfTestError.failed("\(item.text.debugDescription) should be rejected.")
+            }
+            try expect(
+                message.hasPrefix("Invalid JSON at line \(item.line), column \(item.column): "),
+                "Wrong position for \(item.text.debugDescription): \(message)"
+            )
+        }
     }
-    try expect(message.hasPrefix("Invalid JSON:"), "Invalid JSON should report a parse error.")
+
+    let deep = String(repeating: "[", count: 100_000) + String(repeating: "]", count: 100_000)
+    try expect(JSONTools.minify(deep) == .success(text: deep, summary: "Minified JSON."), "Deep nesting should not crash.")
+    guard case let .failure(message) = JSONTools.format(deep) else {
+        throw SelfTestError.failed("Formatting very deep nesting should be refused.")
+    }
+    try expect(message.contains("too deep to format"), "The refusal should say why.")
 }
 
 func testURLTools() throws {
@@ -2820,6 +2889,7 @@ let tests: [(String, () throws -> Void)] = [
     ("language inference and override", testLanguageInferenceAndOverride),
     ("window title", testWindowTitle),
     ("JSON tools", testJSONTools),
+    ("JSON errors have positions", testJSONErrorsHavePositions),
     ("URL tools", testURLTools),
     ("log cleanup tools", testLogCleanupTools),
     ("Safe Share", testSafeShare),

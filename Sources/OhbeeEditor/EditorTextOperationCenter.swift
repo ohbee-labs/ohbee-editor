@@ -68,7 +68,7 @@ final class EditorTextOperationCenter {
             store.reportOperationStatus(summary)
             selectRangeAfterTransform(in: textView, originalDocument: document, replacement: text)
         case let .failure(message):
-            store.reportOperationStatus("\(name): \(message)", tone: .warning)
+            store.reportOperationStatus("\(name)\(scopeNote(for: textView)): \(message)", tone: .warning)
         }
     }
 
@@ -89,7 +89,7 @@ final class EditorTextOperationCenter {
         let source = textView.string as NSString
         let targetRange = operationRange(in: textView, textLength: source.length)
         let result = inspector(source.substring(with: targetRange))
-        store.reportOperationStatus("\(name): \(result.message)", tone: result.tone)
+        store.reportOperationStatus("\(name)\(scopeNote(for: textView)): \(result.message)", tone: result.tone)
     }
 
     /// Captures the selection, or the whole text, of the selected tab. Returns nil, after
@@ -260,6 +260,11 @@ final class EditorTextOperationCenter {
         }
 
         return textView
+    }
+
+    /// Positions in messages count from the start of the selection.
+    private func scopeNote(for textView: NSTextView) -> String {
+        textView.selectedRange().length > 0 ? " (selection)" : ""
     }
 
     private func operationRange(in textView: NSTextView, textLength: Int) -> NSRange {
