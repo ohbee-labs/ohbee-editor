@@ -1663,6 +1663,22 @@ func testXMLNeverReadsOtherFiles() throws {
     }
 }
 
+func testXMLCommentWithHyphens() throws {
+    let ruler = "<r><!-- " + String(repeating: "-", count: 100_000) + " --></r>"
+    try expect(
+        XMLTools.format(ruler) == .failure(message: "Invalid XML: a comment cannot contain \"--\"."),
+        "Hyphen runs in comments should be refused before parsing."
+    )
+    for text in ["<r><!-- a - b --></r>", "<r><!----></r>", "<!-- x --><r/><!-- y -->"] {
+        guard case .success = XMLTools.minify(text) else {
+            throw SelfTestError.failed("\(text) is valid XML.")
+        }
+    }
+    guard case .failure = XMLTools.minify("<r/><!-- open") else {
+        throw SelfTestError.failed("An open comment is invalid XML.")
+    }
+}
+
 func testXMLNestingLimit() throws {
     func nested(_ depth: Int) -> String {
         String(repeating: "<a b='/'>", count: depth) + "<c/>" + String(repeating: "</a>", count: depth)
@@ -3255,6 +3271,7 @@ let tests: [(String, () throws -> Void)] = [
     ("XML empty input fails", testXMLEmptyInput),
     ("XML entities rejected", testXMLRejectsEntities),
     ("XML never reads other files", testXMLNeverReadsOtherFiles),
+    ("XML comment with hyphens", testXMLCommentWithHyphens),
     ("XML nesting limit", testXMLNestingLimit),
     ("image file size limits", testImageFileSizeLimits),
     ("word frequency top words", testWordFrequencyTopWords),

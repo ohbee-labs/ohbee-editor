@@ -69,7 +69,12 @@ public enum XMLTools {
             }
 
             if hasPrefix("<!--", at: index) {
-                index = endOfSection(from: index + 4, terminator: "-->")
+                // XML forbids "--" inside a comment. The parser reports one error for each pair,
+                // so a long line of hyphens could use gigabytes of memory.
+                index = endOfSection(from: index + 4, terminator: "--")
+                guard index == bytes.count || bytes[index] == UInt8(ascii: ">") else {
+                    return "Invalid XML: a comment cannot contain \"--\"."
+                }
             } else if hasPrefix("<![CDATA[", at: index) {
                 index = endOfSection(from: index + 9, terminator: "]]>")
             } else if hasPrefix("<?", at: index) {
