@@ -33,6 +33,7 @@ struct OhbeeHelpView: View {
                         HelpRow("Find",                   shortcut: "⌘F")
                         HelpRow("Find Next / Previous",   shortcut: "⌘G / ⌘⇧G")
                         HelpRow("Find & Replace",         shortcut: "⌘⌥F")
+                        HelpRow("Copy All Text",          shortcut: "⌘⌥C")
                         HelpRow("Format JSON",            shortcut: "⌘⇧J")
                         HelpRow("Minify JSON",            shortcut: "⌘⇧M")
                         HelpRow("Clean AI Output",        shortcut: "⌘⇧K")

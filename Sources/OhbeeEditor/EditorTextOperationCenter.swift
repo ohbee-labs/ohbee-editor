@@ -60,13 +60,20 @@ final class EditorTextOperationCenter {
                 return
             }
 
+            let selection = textView.selectedRange()
             guard replaceText(in: textView, range: targetRange, with: text) else {
                 store.reportOperationStatus("\(name): could not apply change.", tone: .warning)
                 return
             }
 
             store.reportOperationStatus(summary)
-            selectRangeAfterTransform(in: textView, originalDocument: document, replacement: text)
+            let length = (text as NSString).length
+            if selection.length > 0 {
+                select(NSRange(location: targetRange.location, length: length), in: textView)
+            } else {
+                // Selecting the whole document would make the next key press replace it.
+                putCaret(at: min(selection.location, length), in: textView)
+            }
         case let .failure(message):
             store.reportOperationStatus("\(name)\(scopeNote(for: textView)): \(message)", tone: .warning)
         }
@@ -75,6 +82,7 @@ final class EditorTextOperationCenter {
     func inspectText(
         named name: String,
         store: EditorStore,
+        isResultCopyable: Bool = false,
         inspector: (String) -> (message: String, tone: StatusMessageTone)
     ) {
         guard
@@ -89,7 +97,26 @@ final class EditorTextOperationCenter {
         let source = textView.string as NSString
         let targetRange = operationRange(in: textView, textLength: source.length)
         let result = inspector(source.substring(with: targetRange))
-        store.reportOperationStatus("\(name)\(scopeNote(for: textView)): \(result.message)", tone: result.tone)
+        store.reportOperationStatus(
+            "\(name)\(scopeNote(for: textView)): \(result.message)",
+            tone: result.tone,
+            copyText: isResultCopyable && result.tone != .warning ? result.message : nil
+        )
+    }
+
+    func copyAllText(store: EditorStore) {
+        commitPendingInput()
+        guard let document = store.selectedDocument, document.textUnavailableReason == nil else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(document.text, forType: .string)
+        store.reportOperationStatus("Copied all text.")
+    }
+
+    func copyStatusResult(store: EditorStore) {
+        guard let result = store.statusCopyText else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(result, forType: .string)
+        store.reportOperationStatus("Copied: \(result)")
     }
 
     /// Captures the selection, or the whole text, of the selected tab. Returns nil, after
@@ -155,7 +182,12 @@ final class EditorTextOperationCenter {
             case let .failure(message):
                 store.reportOperationStatus("\(name): \(message)", tone: .warning)
             case let result:
-                textView.setSelectedRange(range)
+                // A target that covers the whole text was not a selection, so the caret stays.
+                if range.length < source.length {
+                    textView.setSelectedRange(range)
+                } else if textView.selectedRange().length > 0 {
+                    textView.setSelectedRange(NSRange(location: textView.selectedRange().location, length: 0))
+                }
                 applyTransform(named: name, store: store) { _ in result }
             }
             return
@@ -170,15 +202,21 @@ final class EditorTextOperationCenter {
     }
 
     /// Selects a part of a sheet's text in the editor. `range` counts from the start of that text.
-    func select(_ range: NSRange, in target: TextOperationTarget, store: EditorStore) {
+    func select(_ range: NSRange, in target: TextOperationTarget, store: EditorStore, attempts: Int = 10) {
         store.selectDocument(target.documentID)
-        // Another tab gets its editor only after the current update.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let textView = activeTextView(for: store) else { return }
+        // The editor gets the focus back only after the sheet is gone, and another tab gets its
+        // editor only after the next updates.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, store.selectedDocumentID == target.documentID else { return }
+            guard let textView = activeTextView(for: store) else {
+                if attempts > 1 {
+                    select(range, in: target, store: store, attempts: attempts - 1)
+                }
+                return
+            }
             let selection = NSRange(location: (target.range?.location ?? 0) + range.location, length: range.length)
             guard NSMaxRange(selection) <= (textView.string as NSString).length else { return }
-            textView.setSelectedRange(selection)
-            textView.scrollRangeToVisible(selection)
+            select(selection, in: textView)
             textView.showFindIndicator(for: selection)
             textView.window?.makeFirstResponder(textView)
         }
@@ -206,8 +244,7 @@ final class EditorTextOperationCenter {
             return
         }
 
-        textView.setSelectedRange(range)
-        textView.scrollRangeToVisible(range)
+        select(range, in: textView)
     }
 
     func replaceCurrentSearchMatch(store: EditorStore) {
@@ -362,20 +399,14 @@ final class EditorTextOperationCenter {
         textView.inputContext?.discardMarkedText()
     }
 
-    private func selectRangeAfterTransform(
-        in textView: NSTextView,
-        originalDocument: EditorDocument,
-        replacement: String
-    ) {
-        guard originalDocument.id == documentID else {
-            return
-        }
+    private func putCaret(at location: Int, in textView: NSTextView) {
+        let text = textView.string as NSString
+        let start = location < text.length ? text.rangeOfComposedCharacterSequence(at: location).location : location
+        select(NSRange(location: start, length: 0), in: textView)
+    }
 
-        let insertionLocation = textView.selectedRange().location
-        let replacementLength = (replacement as NSString).length
-        let selectionLocation = max(0, insertionLocation - replacementLength)
-        let selection = NSRange(location: selectionLocation, length: replacementLength)
-        textView.setSelectedRange(selection)
-        textView.scrollRangeToVisible(selection)
+    private func select(_ range: NSRange, in textView: NSTextView) {
+        textView.setSelectedRange(range)
+        textView.scrollRangeToVisible(range)
     }
 }

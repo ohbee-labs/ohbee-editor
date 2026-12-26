@@ -59,7 +59,7 @@ Encode · Decode · Remove common tracking parameters while preserving unknown q
 - **Document info** — lines, words, characters, language, and file size
 - **Word Frequency** — top words in the current text
 - **Compare Tabs** — create a local annotated line diff between two open tabs
-- **Hash** — SHA-256 and MD5 checksums for selected text or the full document
+- **Hash** — SHA-256 and MD5 checksums for selected text or the full document, with a button to copy the result
 - **Image Viewer** — inspect local PNG, JPG, WEBP, BMP, and SVG files with zoom and metadata
 
 ### Safe Share
@@ -139,6 +139,7 @@ After installing, Ohbee Editor appears as an option in **Get Info → Open With*
 | `⌘⇧M` | Minify JSON |
 | `⌘⇧K` | Clean AI Output |
 | `⌘⇧R` | Review Safe Share |
+| `⌘⌥C` | Copy All Text |
 | `⌘⇧C` | Compare Tabs |
 | `⌘⇧D` | Duplicate Line |
 | `⌥↑` / `⌥↓` | Move Line Up / Down |

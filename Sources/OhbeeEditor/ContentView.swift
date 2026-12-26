@@ -484,7 +484,7 @@ struct ContentView: View {
             if showsStatusBarExtraMenus {
                 Menu("Hash") {
                     Button("SHA-256") {
-                        EditorTextOperationCenter.shared.inspectText(named: "SHA-256", store: store) { text in
+                        EditorTextOperationCenter.shared.inspectText(named: "SHA-256", store: store, isResultCopyable: true) { text in
                             if let hash = ChecksumTools.sha256(of: text) {
                                 return (hash, .neutral)
                             }
@@ -492,7 +492,7 @@ struct ContentView: View {
                         }
                     }
                     Button("MD5") {
-                        EditorTextOperationCenter.shared.inspectText(named: "MD5", store: store) { text in
+                        EditorTextOperationCenter.shared.inspectText(named: "MD5", store: store, isResultCopyable: true) { text in
                             if let hash = ChecksumTools.md5(of: text) {
                                 return (hash, .neutral)
                             }
@@ -527,9 +527,31 @@ struct ContentView: View {
                     .font(.caption2)
                     .lineLimit(1)
                     .foregroundStyle(statusColor)
+                    .help(statusMessage)
+            }
+
+            if store.statusCopyText != nil {
+                Button("Copy") {
+                    EditorTextOperationCenter.shared.copyStatusResult(store: store)
+                }
+                .controlSize(.small)
+                .font(.caption)
+                .help("Copy this result")
             }
 
             Spacer()
+
+            Button {
+                EditorTextOperationCenter.shared.copyAllText(store: store)
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Copy All Text")
+            }
+            .buttonStyle(.borderless)
+            .help("Copy All Text (⌥⌘C)")
+            .disabled(store.selectedDocument?.text.isEmpty ?? true)
 
             if showsStatusBarSecondaryButtons {
                 Button {

@@ -76,6 +76,8 @@ public final class EditorStore: ObservableObject {
     public var commitPendingInput: (() -> Void)?
     @Published public private(set) var statusMessage: String?
     @Published public private(set) var statusMessageTone: StatusMessageTone = .neutral
+    /// A result in the status message that is worth copying, such as a checksum.
+    @Published public private(set) var statusCopyText: String?
     @Published public var searchOptions = SearchOptions()
     @Published public private(set) var currentMatchIndex: Int?
     @Published public private(set) var recentFiles: [URL]
@@ -269,6 +271,7 @@ public final class EditorStore: ObservableObject {
     }
 
     public func openDiffTab(baseID: EditorDocument.ID, changedID: EditorDocument.ID) {
+        commitPendingInput?()
         guard let base = documents.first(where: { $0.id == baseID }),
               let changed = documents.first(where: { $0.id == changedID }) else {
             setStatus("Could not find documents to compare.", tone: .warning)
@@ -1110,8 +1113,13 @@ public final class EditorStore: ObservableObject {
         setStatus("\(name): \(result.message)", tone: result.tone)
     }
 
-    public func reportOperationStatus(_ message: String, tone: StatusMessageTone = .neutral) {
+    public func reportOperationStatus(
+        _ message: String,
+        tone: StatusMessageTone = .neutral,
+        copyText: String? = nil
+    ) {
         setStatus(message, tone: tone)
+        statusCopyText = copyText
     }
 
     public func beginFileAccessOperation(at url: URL) {
@@ -1485,6 +1493,7 @@ public final class EditorStore: ObservableObject {
     private func setStatus(_ message: String, tone: StatusMessageTone = .neutral) {
         statusMessage = message
         statusMessageTone = tone
+        statusCopyText = nil
     }
 
     private func saveSession() {

@@ -159,50 +159,58 @@ struct OhbeeEditorApp: App {
                 }
             }
 
-            CommandGroup(after: .textEditing) {
-                Button("Find") {
-                    isSearchVisible = true
-                    searchFocusRequest &+= 1
+            Group {
+                CommandGroup(after: .pasteboard) {
+                    Button("Copy All Text") { EditorTextOperationCenter.shared.copyAllText(store: store) }
+                        .keyboardShortcut("c", modifiers: [.command, .option])
+                        .disabled(store.selectedDocument?.text.isEmpty ?? true)
                 }
-                .keyboardShortcut("f", modifiers: .command)
 
-                Button("Find and Replace") {
-                    isSearchVisible = true
-                    searchFocusRequest &+= 1
-                }
-                .keyboardShortcut("f", modifiers: [.command, .option])
+                CommandGroup(after: .textEditing) {
+                    Button("Find") {
+                        isSearchVisible = true
+                        searchFocusRequest &+= 1
+                    }
+                    .keyboardShortcut("f", modifiers: .command)
 
-                Button("Find Next") { findAdjacent(forward: true) }
-                    .keyboardShortcut("g", modifiers: .command)
+                    Button("Find and Replace") {
+                        isSearchVisible = true
+                        searchFocusRequest &+= 1
+                    }
+                    .keyboardShortcut("f", modifiers: [.command, .option])
 
-                Button("Find Previous") { findAdjacent(forward: false) }
-                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                    Button("Find Next") { findAdjacent(forward: true) }
+                        .keyboardShortcut("g", modifiers: .command)
 
-                Divider()
+                    Button("Find Previous") { findAdjacent(forward: false) }
+                        .keyboardShortcut("g", modifiers: [.command, .shift])
 
-                Button("Command Palette...") {
-                    isCommandPaletteVisible = true
-                }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
+                    Divider()
 
-                Divider()
+                    Button("Command Palette...") {
+                        isCommandPaletteVisible = true
+                    }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
 
-                Button("Compare Tabs…") {
-                    isCompareVisible = true
-                }
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-                .disabled(store.documents.count < 2)
+                    Divider()
 
-                Divider()
+                    Button("Compare Tabs…") {
+                        isCompareVisible = true
+                    }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .disabled(store.documents.count < 2)
 
-                Button("Vertical Selection…") {
-                    let alert = NSAlert()
-                    alert.messageText = "Vertical Selection"
-                    alert.informativeText = "Hold Option and drag to select a rectangular block of text.\n\nPress Escape or click elsewhere to exit vertical selection mode."
-                    alert.alertStyle = .informational
-                    alert.icon = NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil)
-                    alert.addButton(withTitle: "OK")
-                    alert.runModal()
+                    Divider()
+
+                    Button("Vertical Selection…") {
+                        let alert = NSAlert()
+                        alert.messageText = "Vertical Selection"
+                        alert.informativeText = "Hold Option and drag to select a rectangular block of text.\n\nPress Escape or click elsewhere to exit vertical selection mode."
+                        alert.alertStyle = .informational
+                        alert.icon = NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil)
+                        alert.addButton(withTitle: "OK")
+                        alert.runModal()
+                    }
                 }
             }
 
@@ -394,7 +402,7 @@ struct OhbeeEditorApp: App {
     }
 
     private func computeChecksum(_ name: String, _ fn: (String) -> String?) {
-        EditorTextOperationCenter.shared.inspectText(named: name, store: store) { text in
+        EditorTextOperationCenter.shared.inspectText(named: name, store: store, isResultCopyable: true) { text in
             if let hash = fn(text) {
                 return (hash, .neutral)
             }
