@@ -201,8 +201,7 @@ public final class EditorStore: ObservableObject {
             return false
         }
 
-        return selectedDocument.language == .json
-            || EditorLanguage.inferred(from: selectedDocument.fileURL) == .json
+        return supportsTools(for: .json, in: selectedDocument)
     }
 
     public var selectedDocumentSupportsXMLTools: Bool {
@@ -210,8 +209,18 @@ public final class EditorStore: ObservableObject {
             return false
         }
 
-        return selectedDocument.language == .xml
-            || EditorLanguage.inferred(from: selectedDocument.fileURL) == .xml
+        return supportsTools(for: .xml, in: selectedDocument)
+    }
+
+    /// Plain text counts too: pasting JSON or XML into a new note is the usual way to use these
+    /// tools, and they leave the text alone when it does not parse.
+    private func supportsTools(for language: EditorLanguage, in document: EditorDocument) -> Bool {
+        guard document.textUnavailableReason == nil else {
+            return false
+        }
+
+        return [language, .plainText].contains(document.effectiveLanguage)
+            || EditorLanguage.inferred(from: document.fileURL) == language
     }
 
     public var windowTitle: String {

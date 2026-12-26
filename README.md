@@ -47,10 +47,10 @@ A dedicated **Text Tools** menu for common text operations — no copy-pasting i
 Core line transforms preserve the dominant source line ending (`LF`, `CRLF`, or `CR`) where practical.
 
 ### JSON Tools
-Format · Minify · Validate — available when the active document is JSON.
+Format · Minify · Validate — available for JSON and plain-text tabs, including new notes. Only whitespace changes: numbers, key order, and duplicate keys stay as written, and errors give the line and column.
 
 ### XML Tools
-Format · Minify — available when the active document is XML.
+Format · Minify — available for XML and plain-text tabs, including new notes. Document type and entity declarations are refused, so formatting never reads another file.
 
 ### URL Tools
 Encode · Decode · Remove common tracking parameters while preserving unknown query parameters. Tracking cleanup also works on URLs embedded inside prose.

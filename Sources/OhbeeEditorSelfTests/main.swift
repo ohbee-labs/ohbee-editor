@@ -845,12 +845,20 @@ func testLanguageInferenceAndOverride() throws {
         selectedDocumentID: dataDocument.id,
         sessionStore: NoopSessionStore()
     )
-    try expect(!store.selectedDocumentSupportsJSONTools, ".data should not enable JSON tools before override.")
+    try expect(store.selectedDocumentSupportsJSONTools, "Plain text may hold JSON, so its tools should be available.")
+    try expect(store.selectedDocumentSupportsXMLTools, "Plain text may hold XML, so its tools should be available.")
 
     store.setSelectedLanguage(.json)
     try expect(store.selectedDocument?.language == .json, "Language override should be stored on the document.")
     try expect(store.selectedDocument?.effectiveLanguage == .json, "Language override should win over extension inference.")
     try expect(store.selectedDocumentSupportsJSONTools, "JSON override should enable JSON tools.")
+    try expect(!store.selectedDocumentSupportsXMLTools, "A JSON document should not offer XML tools.")
+
+    let noteStore = EditorStore(sessionStore: NoopSessionStore())
+    try expect(noteStore.selectedDocumentSupportsJSONTools, "A new note should offer JSON tools.")
+    try expect(noteStore.selectedDocumentSupportsXMLTools, "A new note should offer XML tools.")
+    noteStore.setSelectedLanguage(.swift)
+    try expect(!noteStore.selectedDocumentSupportsJSONTools, "Another language should not offer JSON tools.")
 
     let jsonStore = EditorStore(
         documents: [jsonDocument],
