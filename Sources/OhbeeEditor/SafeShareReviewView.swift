@@ -5,12 +5,14 @@ import OhbeeEditorCore
 struct SafeShareReviewView: View {
     let review: SafeShareReview
     let onApplyMask: (String) -> Void
+    let onShow: (SafeShareFinding) -> Void
     let onCancel: () -> Void
 
     /// Laying out a whole log in a SwiftUI `Text` blocks the main thread.
     private static let previewCharacterLimit = 20_000
 
     @State private var selectedFindingIndexes: Set<Int> = []
+    @State private var revealedFindingIndexes: Set<Int> = []
     @State private var maskedPreviewText = ""
     @State private var isPreviewShortened = false
     @State private var copiedMaskedText = false
@@ -33,6 +35,7 @@ struct SafeShareReviewView: View {
                 Spacer()
 
                 Button("Cancel", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
 
                 Button("Copy Summary") {
                     copySummary()
@@ -40,16 +43,17 @@ struct SafeShareReviewView: View {
                 .help("Copies only category counts, not sensitive values.")
                 .disabled(!review.hasFindings)
 
-                Button("Copy Masked") {
-                    copyMaskedText()
-                }
-                .help("Copies the masked preview to the pasteboard without changing the document.")
-                .disabled(selectedFindingIndexes.isEmpty)
-
                 Button("Apply Mask") {
                     onApplyMask(maskedText())
                 }
                 .help("Replaces the reviewed text with the masked preview. This is undoable in the editor.")
+                .disabled(selectedFindingIndexes.isEmpty)
+
+                // The default, because it does not change the document.
+                Button("Copy Masked") {
+                    copyMaskedText()
+                }
+                .help("Copies the masked preview to the pasteboard without changing the document.")
                 .keyboardShortcut(.defaultAction)
                 .disabled(selectedFindingIndexes.isEmpty)
             }
@@ -110,7 +114,7 @@ struct SafeShareReviewView: View {
                     ForEach(review.findings.indices, id: \.self) { index in
                         let finding = review.findings[index]
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Toggle("", isOn: bindingForFinding(at: index))
+                            Toggle("Mask \(finding.category) on line \(finding.line)", isOn: bindingForFinding(at: index))
                                 .labelsHidden()
                                 .toggleStyle(.checkbox)
 
@@ -118,15 +122,27 @@ struct SafeShareReviewView: View {
                                 .font(.caption)
                                 .fontWeight(.medium)
                                 .frame(width: 130, alignment: .leading)
-                                .help("Finding on line \(finding.line)")
 
-                            Text(SafeShare.maskedSnippet(for: finding))
+                            Text(revealedFindingIndexes.contains(index)
+                                ? SafeShare.revealedSnippet(for: finding)
+                                : SafeShare.maskedSnippet(for: finding))
                                 .font(.system(.caption, design: .monospaced))
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .foregroundStyle(.secondary)
 
                             Spacer()
+
+                            revealButton(for: finding, at: index)
+
+                            Button {
+                                onShow(finding)
+                            } label: {
+                                Image(systemName: "arrow.right.circle")
+                                    .accessibilityLabel("Show \(finding.category) on line \(finding.line) in the text")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Close this review and select the text in the editor")
                         }
                         .padding(.vertical, 4)
                     }
@@ -135,6 +151,22 @@ struct SafeShareReviewView: View {
             }
             .frame(height: 120)
         }
+    }
+
+    private func revealButton(for finding: SafeShareFinding, at index: Int) -> some View {
+        let isRevealed = revealedFindingIndexes.contains(index)
+        return Button {
+            if isRevealed {
+                revealedFindingIndexes.remove(index)
+            } else {
+                revealedFindingIndexes.insert(index)
+            }
+        } label: {
+            Image(systemName: isRevealed ? "eye.slash" : "eye")
+                .accessibilityLabel("\(isRevealed ? "Hide" : "Reveal") \(finding.category) on line \(finding.line)")
+        }
+        .buttonStyle(.borderless)
+        .help(isRevealed ? "Hide this value" : "Reveal this value on screen")
     }
 
     private var maskedPreview: some View {
@@ -172,7 +204,7 @@ struct SafeShareReviewView: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Safe Share checks the text locally for likely emails, phone numbers, tokens, API keys, JWT-like strings, and secret-looking key/value pairs.")
+            Text("Safe Share checks the text locally for likely emails, phone numbers, tokens, API keys, private keys, passwords, JWT-like strings, and secret-looking key/value pairs.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
 

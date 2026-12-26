@@ -57,7 +57,7 @@ struct OhbeeHelpView: View {
                         )
                         HelpDetail(
                             name: "Review Safe Share  ⌘⇧R",
-                            detail: "Reviews API keys, tokens, emails, phone numbers, and .env-style secrets before you share. Detection is local and conservative; it flags likely candidates, not a guarantee."
+                            detail: "Reviews API keys, tokens, private keys, passwords, emails, phone numbers, and .env-style secrets before you share. Return copies the masked text; the document changes only with Apply Mask. Detection is local and conservative; it flags likely candidates, not a guarantee."
                         )
                         HelpDetail(
                             name: "Vertical Selection  ⌥ Drag",

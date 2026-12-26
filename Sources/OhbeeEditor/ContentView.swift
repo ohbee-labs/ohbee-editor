@@ -84,6 +84,10 @@ struct ContentView: View {
                     }
                     safeShareRequest = nil
                 },
+                onShow: { finding in
+                    safeShareRequest = nil
+                    EditorTextOperationCenter.shared.select(finding.range, in: request.target, store: store)
+                },
                 onCancel: {
                     safeShareRequest = nil
                 }

@@ -2729,7 +2729,7 @@ func testSafeShareHandlesLargeInputQuickly() throws {
 
     let hex = String(repeating: "0a1B", count: 32)
     let hidden = [
-        "postgres://u1:p\(hex)@ec2-1.compute.amazonaws.com:5432/db": "postgres://u1:\(SafeShare.redactionPlaceholder):5432/db",
+        "postgres://u1:p\(hex)@ec2-1.compute.amazonaws.com:5432/db": "postgres://\(SafeShare.redactionPlaceholder):5432/db",
         "c_\(hex)@group.calendar.google.com": SafeShare.redactionPlaceholder,
         "\(String(repeating: "a.", count: 60))b@example.com": SafeShare.redactionPlaceholder,
         "\u{00A0}DB_PASSWORD\u{00A0}=\u{3000}hunter2hunter": SafeShare.redactionPlaceholder
@@ -2745,6 +2745,65 @@ func testSafeShareHandlesLargeInputQuickly() throws {
             == "\n\n  export_me=1\n\(SafeShare.redactionPlaceholder)\nAPI_TOKEN=\nHOSTNAME=example\n",
         "An .env secret should be masked on its own line only."
     )
+}
+
+func testSafeShareDetectsCommonKeyFormats() throws {
+    let mask = SafeShare.redactionPlaceholder
+    let base64Line = String(repeating: "MIIEabc+/9", count: 6)
+    let key = "-----BEGIN RSA PRIVATE KEY-----\n\(base64Line)\n\(base64Line)\nQUJD==\n-----END RSA PRIVATE KEY-----"
+    let encryptedKey = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,0A1B\n\n\(base64Line)\n-----END RSA PRIVATE KEY-----"
+    let escapedKey = "-----BEGIN PRIVATE KEY-----\\n\(base64Line)\\n-----END PRIVATE KEY-----"
+    // Built from parts, so that scanners do not take this file for one with real keys in it.
+    let samples: [(text: String, masked: String)] = [
+        ("id " + "AKIA" + "IOSFODNN7EXAMPLE" + " ok", "id \(mask) ok"),
+        ("bot " + "xoxb" + "-1234567890-abcdefghij" + " ok", "bot \(mask) ok"),
+        ("post https://" + "hooks.slack.com" + "/services/T0000/B0000/abcdef ok", "post https://\(mask) ok"),
+        ("g " + "AIza" + String(repeating: "Ab1_-", count: 7) + " ok", "g \(mask) ok"),
+        ("a\n\(key)\nb", "a\n\(mask)\nb"),
+        ("a\n\(encryptedKey)\nb", "a\n\(mask)\nb"),
+        (#"{"private_key": "\#(escapedKey)", "id": 1}"#, #"{"private_key": "\#(mask)", "id": 1}"#),
+        // The key starts inside another finding. Its rest must not stay readable.
+        ("PRIVATE_KEY=\"\(key)\"\nb", "\(mask)\"\nb"),
+        ("cut -----BEGIN PRIVATE KEY-----\n\(base64Line)\n\(base64Line)\nother text", "cut \(mask)\nother text"),
+        ("password: hunter2!", mask),
+        ("Password = \"s3cret!\" # note", "\(mask)\" # note"),
+        (#"{"passwd": "abc123"}"#, #"{"\#(mask)"}"#),
+        ("password: \"abc123 def456 ghi\" # x", "\(mask)\" # x"),
+        ("  db_password: hunter2", "  \(mask)"),
+        ("aws_secret_access_key: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", mask),
+        ("redis://admin:p4ss@10.0.0.1/0", "redis://\(mask)@10.0.0.1/0"),
+        (
+            #"{"origin":"http://localhost:3000","email":"bob@example.com","ok":true}"#,
+            #"{"origin":"http://localhost:3000","email":"\#(mask)","ok":true}"#
+        )
+    ]
+    for sample in samples {
+        let masked = SafeShare.review(in: sample.text).maskedText
+        try expect(masked == sample.masked, "\(sample.text.debugDescription) became \(masked.debugDescription).")
+    }
+
+    let ordinary = [
+        "password: required", "user.password = prompt(2)", "let password: String? = nil", "Password: ${DB_PASS1}",
+        "PWD=/Users/me/project1", "reset password: https://example.com/reset1", "asiapacificregionab in lower case",
+        "-----BEGIN CERTIFICATE-----\n\(base64Line)\n-----END CERTIFICATE-----",
+        "-----BEGIN PUBLIC KEY-----\n\(base64Line)\n-----END PUBLIC KEY-----", "http://localhost:8080/@user",
+        #"{"url":"http://localhost:3000","user":"bob@corp"}"#, "http://localhost:3000,bob@corp",
+        "docker://alpine:3.18@sha256:0123456789abcdef", "pwd=~/project1", #"pwd: C:\projects\one1"#,
+        "npm_config_registry_url_path"
+    ]
+    for text in ordinary {
+        let findings = SafeShare.detect(in: text)
+        try expect(findings.isEmpty, "\(text.debugDescription) should have no findings, got \(findings.map(\.category)).")
+    }
+}
+
+func testSafeShareRevealIsShortAndOneLine() throws {
+    let text = "a\npassword: hunter2" + String(repeating: "x", count: 500)
+    let finding = try unwrap(SafeShare.review(in: text).findings.first, "The password should be found.")
+    try expect(!SafeShare.maskedSnippet(for: finding).contains("hunter2"), "The value is hidden until the user asks.")
+    let revealed = SafeShare.revealedSnippet(for: finding)
+    try expect(revealed.hasPrefix("line 2: password: hunter2"), "Got \(revealed).")
+    try expect(revealed.count < 100 && revealed.hasSuffix("…"), "A long value should be cut.")
 }
 
 func testSafeShareRejectsWideNumericColumns() throws {
@@ -3448,6 +3507,8 @@ let tests: [(String, () throws -> Void)] = [
     ("tracking removal keeps other parameters exactly", testTrackingRemovalKeepsOtherParametersExactly),
     ("trailing whitespace on wide lines", testTrailingWhitespaceOnWideLines),
     ("safe share handles large input quickly", testSafeShareHandlesLargeInputQuickly),
+    ("safe share detects common key formats", testSafeShareDetectsCommonKeyFormats),
+    ("safe share reveal is short and one line", testSafeShareRevealIsShortAndOneLine),
     ("safe share rejects wide numeric columns", testSafeShareRejectsWideNumericColumns),
     ("save as clears authorization requirement", testSaveAsClearsAuthorizationRequirement),
     ("save all skips unauthorized tabs", testSaveAllSkipsUnauthorizedDocuments),

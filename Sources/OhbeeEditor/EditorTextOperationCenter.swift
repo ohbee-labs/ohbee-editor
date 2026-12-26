@@ -169,6 +169,21 @@ final class EditorTextOperationCenter {
         applyTransform(named: name, store: store, transform: transform)
     }
 
+    /// Selects a part of a sheet's text in the editor. `range` counts from the start of that text.
+    func select(_ range: NSRange, in target: TextOperationTarget, store: EditorStore) {
+        store.selectDocument(target.documentID)
+        // Another tab gets its editor only after the current update.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let textView = activeTextView(for: store) else { return }
+            let selection = NSRange(location: (target.range?.location ?? 0) + range.location, length: range.length)
+            guard NSMaxRange(selection) <= (textView.string as NSString).length else { return }
+            textView.setSelectedRange(selection)
+            textView.scrollRangeToVisible(selection)
+            textView.showFindIndicator(for: selection)
+            textView.window?.makeFirstResponder(textView)
+        }
+    }
+
     func focusEditor(for store: EditorStore) {
         guard let textView = activeTextView(for: store) else { return }
         textView.window?.makeFirstResponder(textView)

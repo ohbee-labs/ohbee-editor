@@ -66,10 +66,10 @@ Encode · Decode · Remove common tracking parameters while preserving unknown q
 Before pasting content somewhere else, run a scan:
 
 - **Review Safe Share** — shows a local review sheet with categorized findings and a masked preview
-- **Selective masking** — choose individual findings to include or exclude from the masked output
+- **Selective masking** — choose individual findings to include or exclude from the masked output, reveal one value on screen, or jump to it in the text
 - **Copy Masked** — copies the redacted preview without changing the document
 - **Apply Mask** — replaces sensitive values with a fixed `***REDACTED***` placeholder in-place and remains undoable; no prefix, suffix, or length of the original value is kept
-- **Detect Sensitive Text** — quick status-only scan for likely bearer tokens, JWTs, emails, phone numbers, `.env` secrets, API keys
+- **Detect Sensitive Text** — quick status-only scan for likely bearer tokens, JWTs, emails, phone numbers, `.env` secrets, short passwords such as `password: hunter2`, passwords in URLs, private keys, and API keys including AWS, Google, and Slack
 - **Copy Findings Summary** — copy category counts without copying the sensitive values themselves
 
 Safe Share is conservative and best-effort. It helps notice likely sensitive text; it does not guarantee complete secret detection.
