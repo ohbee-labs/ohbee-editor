@@ -57,12 +57,17 @@ public protocol SessionPersisting {
     func loadSession() throws -> EditorSession?
     func saveSession(_ session: EditorSession) throws
 
+    /// Tries again to read text that `loadSession` could not read.
+    func recoverText(of document: EditorDocument) -> String?
+
     /// Local, user-facing note about recovered or preserved session state, if any.
     var recoveryNotice: String? { get }
 }
 
 public extension SessionPersisting {
     var recoveryNotice: String? { nil }
+
+    func recoverText(of document: EditorDocument) -> String? { nil }
 }
 
 public final class LocalSessionStore: SessionPersisting {
@@ -226,7 +231,7 @@ public final class LocalSessionStore: SessionPersisting {
             ofItemAtPath: directoryURL.path
         )
 
-        let sessionToWrite = try sessionExternalizingLargeText(session)
+        let (sessionToWrite, activeSidecars) = try sessionExternalizingLargeText(session)
         let data = try encoder.encode(sessionToWrite)
         try data.write(to: fileURL, options: [.atomic])
         // Restrict the session file to owner-only read/write
@@ -234,13 +239,26 @@ public final class LocalSessionStore: SessionPersisting {
             [.posixPermissions: Self.restrictedFilePermissions],
             ofItemAtPath: fileURL.path
         )
+
+        // Only now is the previous manifest, which may refer to other sidecars, out of use.
+        cleanupUnusedSidecars(keeping: activeSidecars)
     }
 
-    private func sessionExternalizingLargeText(_ session: EditorSession) throws -> EditorSession {
+    private func sessionExternalizingLargeText(
+        _ session: EditorSession
+    ) throws -> (session: EditorSession, activeSidecars: Set<String>) {
         var sessionToWrite = session
         var activeSidecars = Set<String>()
 
         for index in sessionToWrite.documents.indices {
+            // Text that could not be read may still be readable later, so keep its reference
+            // instead of recording the empty placeholder as the content of the tab.
+            if sessionToWrite.documents[index].loadState != .loaded,
+               let fileName = sessionToWrite.documents[index].sessionTextFileName {
+                activeSidecars.insert(fileName)
+                continue
+            }
+
             sessionToWrite.documents[index].sessionTextFileName = nil
             guard shouldExternalizeText(sessionToWrite.documents[index]) else {
                 continue
@@ -255,7 +273,7 @@ public final class LocalSessionStore: SessionPersisting {
                 ofItemAtPath: sidecarDirectoryURL.path
             )
 
-            let fileName = "\(sessionToWrite.documents[index].id.uuidString).txt"
+            let fileName = sidecarFileName(for: sessionToWrite.documents[index])
             let textURL = sidecarDirectoryURL.appendingPathComponent(fileName, isDirectory: false)
             try sessionToWrite.documents[index].text.write(
                 to: textURL,
@@ -271,8 +289,7 @@ public final class LocalSessionStore: SessionPersisting {
             activeSidecars.insert(fileName)
         }
 
-        cleanupUnusedSidecars(keeping: activeSidecars)
-        return sessionToWrite
+        return (sessionToWrite, activeSidecars)
     }
 
     private func shouldExternalizeText(_ document: EditorDocument) -> Bool {
@@ -285,25 +302,33 @@ public final class LocalSessionStore: SessionPersisting {
 
     private func hydrateSidecarText(in session: inout EditorSession) {
         for index in session.documents.indices {
-            guard let fileName = session.documents[index].sessionTextFileName else {
+            guard session.documents[index].sessionTextFileName != nil else {
                 continue
             }
 
-            // The name is persisted state, not a path. Bind it to the document UUID so a
-            // tampered session cannot escape the private sidecar directory.
-            guard fileName == "\(session.documents[index].id.uuidString).txt" else {
-                session.documents[index].sessionTextFileName = nil
-                continue
-            }
-
-            let textURL = sidecarDirectoryURL.appendingPathComponent(fileName, isDirectory: false)
-            guard let text = try? String(contentsOf: textURL, encoding: .utf8) else {
+            // The stored name only says that a sidecar exists. The real name comes from the
+            // document UUID, so a tampered session cannot escape the private sidecar directory.
+            session.documents[index].sessionTextFileName = sidecarFileName(for: session.documents[index])
+            guard let text = recoverText(of: session.documents[index]) else {
+                // The empty text is not what the user wrote. Without this mark the tab could be
+                // saved over its file.
+                session.documents[index].loadState = .failed
                 continue
             }
 
             session.documents[index].text = text
+            session.documents[index].isLargeFile = LargeFilePolicy.classify(byteCount: text.utf8.count) != .normal
             session.documents[index].sessionTextFileName = nil
         }
+    }
+
+    public func recoverText(of document: EditorDocument) -> String? {
+        let textURL = sidecarDirectoryURL.appendingPathComponent(sidecarFileName(for: document), isDirectory: false)
+        return try? String(contentsOf: textURL, encoding: .utf8)
+    }
+
+    private func sidecarFileName(for document: EditorDocument) -> String {
+        "\(document.id.uuidString).txt"
     }
 
     private func cleanupUnusedSidecars(keeping activeSidecars: Set<String>) {

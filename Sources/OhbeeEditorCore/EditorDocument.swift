@@ -71,6 +71,9 @@ public struct EditorDocument: Identifiable, Codable, Equatable {
             if requiresFileAuthorization {
                 return "file access must be restored first."
             }
+            guard sessionTextFileName == nil else {
+                return "its unsaved text could not be read."
+            }
             return isMissingFile
                 ? "the original file was moved or deleted."
                 : "the file could not be read."

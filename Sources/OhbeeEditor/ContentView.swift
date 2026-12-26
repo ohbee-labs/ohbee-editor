@@ -910,13 +910,20 @@ private struct ScratchEditorView: View {
                 .controlSize(.small)
                 .accessibilityLabel("Loading \(document.title)")
         case .failed:
-            Label(document.isMissingFile ? "Original file is missing" : "This file could not be read", systemImage: "exclamationmark.triangle.fill")
+            Label(loadFailureText, systemImage: "exclamationmark.triangle.fill")
                 .font(.caption)
                 .foregroundStyle(.orange)
 
             Button(document.requiresFileAuthorization ? "Restore Access…" : "Try Again", action: onRecover)
                 .controlSize(.small)
         }
+    }
+
+    private var loadFailureText: String {
+        guard document.sessionTextFileName == nil else {
+            return "The unsaved text could not be read"
+        }
+        return document.isMissingFile ? "Original file is missing" : "This file could not be read"
     }
 }
 

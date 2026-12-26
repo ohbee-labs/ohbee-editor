@@ -698,8 +698,15 @@ public final class EditorStore: ObservableObject {
     /// Tries again to read a tab whose file could not be read.
     public func retryLoadingDocument(_ id: EditorDocument.ID) {
         guard let document = documents.first(where: { $0.id == id }),
-              document.loadState == .failed,
-              let fileURL = document.fileURL else { return }
+              document.loadState == .failed else { return }
+
+        // Reading the file instead would silently drop the unsaved edits.
+        if document.sessionTextFileName != nil {
+            retryRestoringUnsavedText(of: document)
+            return
+        }
+
+        guard let fileURL = document.fileURL else { return }
 
         setStatus("Opening \(document.title)...")
         loadText(for: id, from: fileURL) { [weak self] result in
@@ -710,6 +717,24 @@ public final class EditorStore: ObservableObject {
                 self?.setStatus("Could not read file: \(error.localizedDescription)", tone: .warning)
             }
         }
+    }
+
+    private func retryRestoringUnsavedText(of document: EditorDocument) {
+        guard let index = documents.firstIndex(where: { $0.id == document.id }),
+              let text = sessionStore.recoverText(of: document) else {
+            setStatus("The unsaved text of \(document.title) could not be read.", tone: .warning)
+            return
+        }
+
+        documents[index].text = text
+        documents[index].loadState = .loaded
+        documents[index].sessionTextFileName = nil
+        documents[index].isLargeFile = LargeFilePolicy.classify(byteCount: text.utf8.count) != .normal
+        if selectedDocumentID == document.id {
+            scheduleSearchEvaluation(resetCurrentIndex: true)
+        }
+        setStatus("Restored the unsaved text of \(document.title).")
+        saveSession()
     }
 
     /// Drops the placeholder of a file that could not be opened. The window always keeps a tab.
@@ -749,7 +774,9 @@ public final class EditorStore: ObservableObject {
         documents[index].isMissingFile = false
         addRecentFile(selectedURL)
         saveSession()
-        if documents[index].isDirty {
+        if documents[index].sessionTextFileName != nil {
+            retryLoadingDocument(id)
+        } else if documents[index].isDirty {
             setStatus("Access restored for \(selectedURL.lastPathComponent); unsaved edits were preserved.")
         } else {
             reloadDocumentTextIfNeeded(id: id)
@@ -969,7 +996,7 @@ public final class EditorStore: ObservableObject {
                 savedCount += 1
             } catch {
                 Self.logger.error(
-                    "Save All could not write \(fileURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                    "Save All could not write \(fileURL.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .private)"
                 )
                 failedCount += 1
             }
@@ -1476,7 +1503,8 @@ public final class EditorStore: ObservableObject {
     private func sessionDocumentRecord(from document: EditorDocument) -> EditorDocument {
         var record = document
         record.text = LargeFilePolicy.sessionText(for: document)
-        record.sessionTextFileName = nil
+        // Set only while a tab's saved text could not be read; it is the way back to that text.
+        record.sessionTextFileName = document.loadState == .loaded ? nil : document.sessionTextFileName
         return record
     }
 
@@ -1495,7 +1523,7 @@ public final class EditorStore: ObservableObject {
 
     private func reportBookmarkFailureOnce(_ error: Error, for url: URL) {
         Self.logger.error(
-            "Could not create a security-scoped bookmark for \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)"
+            "Could not create a security-scoped bookmark for \(url.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .private)"
         )
         guard !didReportBookmarkFailure else { return }
         didReportBookmarkFailure = true

@@ -1907,6 +1907,81 @@ func testReadableSessionStillPrunesUnusedSidecars() throws {
     try expect(store.recoveryNotice == nil, "A healthy session should not produce a recovery notice.")
 }
 
+func testUnreadableSidecarNeverBecomesEmptyText() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("edited.txt")
+    try "on disk".write(to: fileURL, atomically: true, encoding: .utf8)
+    let sessionURL = directory.appendingPathComponent("session.json")
+
+    let bigText = String(repeating: "x", count: LargeFilePolicy.sessionTextCap + 1)
+    var edited = cleanFileBackedDocument(at: fileURL)
+    edited.text = bigText
+    edited.isDirty = true
+    try LocalSessionStore(fileURL: sessionURL)
+        .saveSession(EditorSession(selectedDocumentID: edited.id, documents: [edited]))
+
+    let sidecarURL = directory.appendingPathComponent("Session Text/\(edited.id.uuidString).txt")
+    let hiddenURL = directory.appendingPathComponent("hidden")
+    try FileManager.default.moveItem(at: sidecarURL, to: hiddenURL)
+
+    var store: EditorStore? = EditorStore(sessionStore: LocalSessionStore(fileURL: sessionURL))
+    try expect(store?.selectedDocument?.loadState == .failed, "Unreadable text should be marked.")
+    try expect(store?.saveSelectedDocument() == false, "An empty placeholder must not be saved.")
+    try expect(store?.saveAllDocuments().savedCount == 0, "Save All must skip it too.")
+    let onDisk = try String(contentsOf: fileURL, encoding: .utf8)
+    try expect(onDisk == "on disk", "The file must stay as it was.")
+
+    // Trying again must not load the file instead, which would drop the unsaved edits.
+    try expect(store?.selectedDocument?.isDirty == true, "The tab should still count as unsaved.")
+    store?.retryLoadingDocument(edited.id)
+    store?.openDocument(from: fileURL)
+    try expect(store?.selectedDocument?.loadState == .failed, "The text is still unreadable.")
+    try expect(store?.statusMessage?.contains("could not be read") == true, "A failed retry should say so.")
+
+    // Saving the session again must neither delete the text nor forget where it is.
+    try FileManager.default.moveItem(at: hiddenURL, to: sidecarURL)
+    store?.createScratchDocument()
+    store?.flushPendingSessionSave()
+    let recovered = try LocalSessionStore(fileURL: sessionURL).loadSession()?.documents.first
+    try expect(recovered?.text == bigText, "The text should come back once it is readable again.")
+    try expect(recovered?.isLargeFile == true, "Restored large text should use large-file mode.")
+
+    store?.retryLoadingDocument(edited.id)
+    let retried = store?.documents.first { $0.id == edited.id }
+    try expect(retried?.text == bigText && retried?.loadState == .loaded, "Try Again should restore the text.")
+    try expect(retried?.isDirty == true, "The restored edits are still unsaved.")
+    store?.flushPendingSessionSave()
+    store = nil
+    let afterRetry = try LocalSessionStore(fileURL: sessionURL).loadSession()?.documents.first
+    try expect(afterRetry?.text == bigText, "The restored text should be saved with the session again.")
+}
+
+func testSidecarsSurviveFailedManifestWrite() throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let sessionURL = directory.appendingPathComponent("session.json")
+    let store = LocalSessionStore(fileURL: sessionURL)
+    _ = try store.loadSession()
+
+    var note = EditorDocument.scratch(index: 1)
+    note.text = String(repeating: "x", count: LargeFilePolicy.sessionTextCap + 1)
+    try store.saveSession(EditorSession(selectedDocumentID: note.id, documents: [note]))
+
+    // A folder at the manifest's path makes the write fail.
+    try FileManager.default.removeItem(at: sessionURL)
+    try FileManager.default.createDirectory(at: sessionURL, withIntermediateDirectories: false)
+    try? "x".write(to: sessionURL.appendingPathComponent("x"), atomically: true, encoding: .utf8)
+    let other = EditorDocument.scratch(index: 2)
+    try? store.saveSession(EditorSession(selectedDocumentID: other.id, documents: [other]))
+
+    let sidecarPath = directory.appendingPathComponent("Session Text/\(note.id.uuidString).txt").path
+    try expect(
+        FileManager.default.fileExists(atPath: sidecarPath),
+        "Text must not be deleted before the manifest that drops it is on disk."
+    )
+}
+
 func testCorruptSessionIsQuarantined() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -3149,6 +3224,8 @@ let tests: [(String, () throws -> Void)] = [
     ("unsupported session version reported", testUnsupportedSessionVersionIsReportedAsSuch),
     ("failed load moves orphan text out of prune scope", testFailedLoadMovesOrphanTextOutOfPruneScope),
     ("hidden files do not block pruning", testHiddenFilesDoNotBlockSidecarPruning),
+    ("unreadable sidecar never becomes empty text", testUnreadableSidecarNeverBecomesEmptyText),
+    ("sidecars survive failed manifest write", testSidecarsSurviveFailedManifestWrite),
     ("corrupt session is quarantined", testCorruptSessionIsQuarantined),
     ("corrupt session keeps sidecar text", testCorruptSessionKeepsSidecarText),
     ("corrupt session warns through store", testCorruptSessionWarnsThroughStore),

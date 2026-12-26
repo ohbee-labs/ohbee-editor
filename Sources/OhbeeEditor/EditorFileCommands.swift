@@ -103,7 +103,8 @@ struct EditorFileCommands {
             return
         }
 
-        if document.isMissingFile {
+        // Edits of a file that is gone exist only in this tab, so those need the warning below.
+        if document.isMissingFile, !document.isDirty {
             store.discardMissingDocument(id)
             return
         }
