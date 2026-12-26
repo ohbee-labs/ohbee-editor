@@ -18,6 +18,12 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
     }
 }
 
+/// Processor time used by this process. Speed checks measure this rather than elapsed time, so
+/// they do not fail because other programs keep the machine busy.
+func processorSeconds() -> Double {
+    Double(clock()) / Double(CLOCKS_PER_SEC)
+}
+
 final class NoopSessionStore: SessionPersisting {
     func loadSession() throws -> EditorSession? {
         nil
@@ -577,12 +583,12 @@ func testRegexSafetyLimits() throws {
         replacement: "x",
         usesRegex: true
     )
-    let startedAt = Date()
+    let startedAt = processorSeconds()
     let ambiguousResult = SearchReplaceEngine.replaceAll(
         in: String(repeating: "a", count: 40_000),
         options: ambiguous
     )
-    try expect(Date().timeIntervalSince(startedAt) < 1.0, "Ambiguous regex matching should be stopped promptly.")
+    try expect(processorSeconds() - startedAt < 1.0, "Ambiguous regex matching should be stopped promptly.")
     try expect(
         ambiguousResult == .failure(message: RegexSearchError.matchingTimedOut.localizedDescription),
         "A stopped regex should report timeout rather than oversized input or no matches."
@@ -618,10 +624,10 @@ func testEditorStoreCachesSearchEvaluation() throws {
     }
     try expect(store.searchSummary.matchCount == 2_000, "EditorStore should publish the debounced search evaluation.")
     let first = store.searchSummary
-    let startedAt = Date()
+    let startedAt = processorSeconds()
     for _ in 0..<1_000 { _ = store.searchSummary }
     try expect(store.searchSummary == first, "Repeated summary reads should return cached state.")
-    try expect(Date().timeIntervalSince(startedAt) < 0.1, "Reading cached search state should not rerun matching.")
+    try expect(processorSeconds() - startedAt < 0.1, "Reading cached search state should not rerun matching.")
 }
 
 func testSearchEvaluationStopsWhenCancelled() throws {
@@ -645,9 +651,9 @@ func testSearchEvaluationStopsWhenCancelled() throws {
 func testSearchReplaceLargeLiteralInputCompletes() throws {
     let text = String(repeating: "alpha beta gamma\n", count: 20_000) + "end"
     let options = SearchOptions(query: "beta", replacement: "BETA", isCaseSensitive: true)
-    let start = Date()
+    let start = processorSeconds()
     let result = SearchReplaceEngine.replaceAll(in: text, options: options)
-    let elapsed = Date().timeIntervalSince(start)
+    let elapsed = processorSeconds() - start
 
     guard case let .success(replaced, replacementCount) = result else {
         throw SelfTestError.failed("Large literal replace should succeed.")
@@ -2192,9 +2198,9 @@ func testAmbiguousRegexIsStoppedByDeadline() throws {
     // Alternation ambiguity is not modelled by the construct scan on purpose; the match
     // deadline is the defence. This pins that the defence still fires.
     let ambiguous = SearchOptions(query: "(a|a)+$", replacement: "x", usesRegex: true)
-    let startedAt = Date()
+    let startedAt = processorSeconds()
     let result = SearchReplaceEngine.replaceAll(in: String(repeating: "a", count: 40), options: ambiguous)
-    let elapsed = Date().timeIntervalSince(startedAt)
+    let elapsed = processorSeconds() - startedAt
 
     try expect(elapsed < 1.0, "Ambiguous alternation must be stopped promptly, took \(elapsed)s.")
     if case let .failure(message) = result {
@@ -2245,7 +2251,7 @@ func testTrackingRemovalKeepsOtherParametersExactly() throws {
         try expect(text == expected, "Expected \(expected), got \(text).")
     }
 
-    let start = Date()
+    let start = processorSeconds()
     let many = String(repeating: "https://x.test/?utm_source=n&a=1\n", count: 30_000)
     let brackets = "https://x.test/" + String(repeating: ")", count: 100_000)
     guard case let .success(cleaned, _) = URLTools.removeTrackingParameters(many + brackets) else {
@@ -2255,12 +2261,12 @@ func testTrackingRemovalKeepsOtherParametersExactly() throws {
         cleaned == String(repeating: "https://x.test/?a=1\n", count: 30_000) + brackets,
         "Every URL should be cleaned in large text."
     )
-    try expect(Date().timeIntervalSince(start) < 5, "Large text should not take quadratic time.")
+    try expect(processorSeconds() - start < 5, "Large text should not take quadratic time.")
 }
 
 func testTrailingWhitespaceOnWideLines() throws {
     let wideLine = "a" + String(repeating: " ", count: 200_000) + "b"
-    let start = Date()
+    let start = processorSeconds()
     try expect(
         BasicTextTransforms.trimTrailingWhitespace(wideLine + " \t\n \t \nxin chào \u{1F44B}🏽  ") == .success(
             text: wideLine + "\n\nxin chào \u{1F44B}🏽",
@@ -2275,7 +2281,7 @@ func testTrailingWhitespaceOnWideLines() throws {
         ),
         "Clean AI Output should keep spaces inside a line."
     )
-    try expect(Date().timeIntervalSince(start) < 5, "Wide lines should not take quadratic time.")
+    try expect(processorSeconds() - start < 5, "Wide lines should not take quadratic time.")
 }
 
 func testSafeShareHandlesLargeInputQuickly() throws {
@@ -2287,9 +2293,9 @@ func testSafeShareHandlesLargeInputQuickly() throws {
     ]
 
     for (name, text) in samples {
-        let start = Date()
+        let start = processorSeconds()
         let review = SafeShare.review(in: text)
-        try expect(Date().timeIntervalSince(start) < 5, "Safe Share should not hang on \(name).")
+        try expect(processorSeconds() - start < 5, "Safe Share should not hang on \(name).")
         try expect(review.findings.count == (name == "many emails" ? 20_000 : 0), "Unexpected findings in \(name).")
         if name == "many emails" {
             try expect(
