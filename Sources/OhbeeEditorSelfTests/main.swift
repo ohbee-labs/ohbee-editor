@@ -609,6 +609,21 @@ func testWholeWordLargeLiteralInput() throws {
     try expect(unicodeEvaluation.summary.matchCount == 2, "Whole-word boundary checks should safely handle surrogate pairs.")
 }
 
+func testSearchIgnoresMatchesPastTheEnd() throws {
+    for text in ["abc", "abcabc", "ab\0abc"] {
+        for isWholeWord in [false, true] {
+            let options = SearchOptions(query: "c\0", replacement: "x", isWholeWord: isWholeWord)
+            let ranges = SearchReplaceEngine.evaluate(in: text, options: options, currentMatchIndex: nil).ranges
+            let length = (text as NSString).length
+            try expect(ranges.allSatisfy { NSMaxRange($0) <= length }, "A match should end inside the text.")
+            try expect(
+                SearchReplaceEngine.replaceAll(in: text, options: options) == .success(text: text, replacementCount: 0),
+                "A query ending with NUL should not match or crash at the end of the text."
+            )
+        }
+    }
+}
+
 func testEditorStoreCachesSearchEvaluation() throws {
     var document = EditorDocument.scratch(index: 1)
     document.text = String(repeating: "alpha beta ", count: 2_000)
@@ -3237,6 +3252,7 @@ let tests: [(String, () throws -> Void)] = [
     ("reauthorization rejects different file", testReauthorizationRejectsDifferentFile),
     ("regex safety limits", testRegexSafetyLimits),
     ("whole-word large literal input", testWholeWordLargeLiteralInput),
+    ("search ignores matches past the end", testSearchIgnoresMatchesPastTheEnd),
     ("editor store caches search evaluation", testEditorStoreCachesSearchEvaluation),
     ("search evaluation cancellation", testSearchEvaluationStopsWhenCancelled),
     ("search replace large literal input", testSearchReplaceLargeLiteralInputCompletes),

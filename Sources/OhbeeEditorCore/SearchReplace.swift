@@ -303,42 +303,16 @@ public enum SearchReplaceEngine {
             }
         }
 
-        if options.isWholeWord {
-            return literalRanges(
-                in: source,
-                query: options.query,
-                range: boundedRange,
-                isCaseSensitive: options.isCaseSensitive,
-                isCancelled: isCancelled
-            ).filter { isWholeWordRange($0, in: source) }
-        }
-
-        var ranges: [NSRange] = []
-        var searchRange = boundedRange
-        var matchIteration = 0
-        let compareOptions: NSString.CompareOptions = options.isCaseSensitive ? [] : [.caseInsensitive]
-
-        while searchRange.length > 0 {
-            if matchIteration.isMultiple(of: 64), isCancelled() { return [] }
-            let foundRange = source.range(of: options.query, options: compareOptions, range: searchRange)
-            guard foundRange.location != NSNotFound else {
-                break
-            }
-
-            ranges.append(foundRange)
-            matchIteration += 1
-            let nextLocation = foundRange.location + max(foundRange.length, 1)
-            let boundedEnd = NSMaxRange(boundedRange)
-            guard nextLocation < boundedEnd else {
-                break
-            }
-            searchRange = NSRange(
-                location: nextLocation,
-                length: boundedEnd - nextLocation
-            )
-        }
-
-        return ranges
+        let matches = literalRanges(
+            in: source,
+            query: options.query,
+            range: boundedRange,
+            isCaseSensitive: options.isCaseSensitive,
+            isCancelled: isCancelled
+        )
+        return options.isWholeWord
+            ? matches.filter { isWholeWordRange($0, in: source) }
+            : matches
     }
 
     private static func literalRanges(
@@ -349,18 +323,21 @@ public enum SearchReplaceEngine {
         isCancelled: () -> Bool
     ) -> [NSRange] {
         var results: [NSRange] = []
-        var searchRange = range
-        var matchIteration = 0
+        var location = range.location
+        let end = NSMaxRange(range)
         let compareOptions: NSString.CompareOptions = isCaseSensitive ? [] : [.caseInsensitive]
-        while searchRange.length > 0 {
-            if matchIteration.isMultiple(of: 64), isCancelled() { return [] }
-            let found = source.range(of: query, options: compareOptions, range: searchRange)
-            guard found.location != NSNotFound else { break }
+        while location < end {
+            if results.count.isMultiple(of: 64), isCancelled() { return [] }
+            let found = source.range(
+                of: query,
+                options: compareOptions,
+                range: NSRange(location: location, length: end - location)
+            )
+            // Foundation can report a match that ends past the text when the query ends with a NUL
+            // character. Using such a range would raise an exception.
+            guard found.location != NSNotFound, NSMaxRange(found) <= end else { break }
             results.append(found)
-            matchIteration += 1
-            let next = NSMaxRange(found)
-            guard next < NSMaxRange(range) else { break }
-            searchRange = NSRange(location: next, length: NSMaxRange(range) - next)
+            location = found.location + max(found.length, 1)
         }
         return results
     }
